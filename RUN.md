@@ -15,9 +15,9 @@ tersedia secara terpisah.
 ### Setup
 
 ```bash
-rtk proxy bash scripts/setup_ubuntu.sh
-rtk proxy bash scripts/setup_rank_zephyr_ubuntu.sh
-rtk proxy uv run --no-sync pytest
+bash scripts/setup_ubuntu.sh
+bash scripts/setup_rank_zephyr_ubuntu.sh
+uv run --no-sync pytest
 ```
 
 Setup utama mempertahankan Torch `2.13.0` CUDA `13.2` dan bitsandbytes
@@ -26,6 +26,20 @@ environment `.venv-rank-llm` sendiri dengan lockfile dari branch sumber:
 Torch `2.10.0` CUDA `12.9`, vLLM `0.19.1`, bitsandbytes `0.49.2`, dan revision
 RankLLM yang dipin. Jangan menggabungkan dependency worker ke `.venv` utama.
 Script worker memeriksa CUDA sebelum benchmark dijalankan.
+
+Runtime utama juga mengunci `datasets==3.6.0` dan `pyarrow==17.0.0`. Pin ini
+diperlukan karena NumPy tetap `1.26.x` untuk kompatibilitas RETRO/ONNX, sedangkan
+PyArrow 26 membutuhkan NumPy 2. Jika environment pernah tersinkron dengan
+PyArrow 26, perbaiki dari root repository setelah menarik lockfile terbaru:
+
+```bash
+rtk proxy bash scripts/setup_ubuntu.sh
+rtk proxy .venv/bin/python -c 'import numpy, datasets, pyarrow; print(numpy.__version__, datasets.__version__, pyarrow.__version__)'
+```
+
+Output versi harus menunjukkan NumPy `1.26.x`, Datasets `3.6.0`, dan PyArrow
+`17.0.0`. Jangan memperbaiki environment dengan menaikkan NumPy ke 2 karena itu
+melanggar constraint runtime RETRO.
 
 Jika belum memiliki `.env`, salin `.env.example` menjadi `.env`. Isi
 `HF_MODEL_NAME` dengan path absolut snapshot Qwen yang berisi `config.json`
@@ -104,7 +118,7 @@ hapus pemeriksaan `test -f "$HF_MODEL_NAME/config.json"`.
 ### Menjalankan keluarga secara terpisah
 
 ```bash
-rtk proxy bash -lc '
+bash -lc '
 set -euo pipefail
 set -a
 source .env

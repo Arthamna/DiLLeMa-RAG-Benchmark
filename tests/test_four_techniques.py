@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -101,6 +102,18 @@ for name in ('FlagEmbedding', 'rank_llm', 'vllm'):
     assert name not in sys.modules
 """
     subprocess.run([sys.executable, "-c", code], check=True, cwd=ROOT)
+
+
+def test_bge_extra_keeps_arrow_compatible_with_shared_numpy_1_runtime():
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    assert "numpy>=1.26,<2" in project["project"]["dependencies"]
+    assert set(project["project"]["optional-dependencies"]["bge-m3"]) >= {
+        "datasets==3.6.0", "pyarrow==17.0.0",
+    }
+    lock = tomllib.loads((ROOT / "uv.lock").read_text())
+    versions = {package["name"]: package["version"] for package in lock["package"]}
+    assert versions["datasets"] == "3.6.0"
+    assert versions["pyarrow"] == "17.0.0"
 
 
 def prediction(technique, model="reader", tokens=128, qid="q1", language="id", dataset="its"):

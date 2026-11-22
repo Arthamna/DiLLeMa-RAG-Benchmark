@@ -18,11 +18,25 @@ else
 fi
 
 uv run --no-sync python - <<'PY'
+import datasets
+import numpy
+import pyarrow
 import torch
 # ONNX Runtime's CUDA wheel relies on the CUDA/cuDNN libraries bundled with
 # PyTorch when the host does not have a system-wide CUDA toolkit.  PyTorch must
 # therefore be imported first so those shared libraries are preloaded.
 import onnxruntime as ort
+
+if tuple(int(value) for value in numpy.__version__.split(".")[:2]) >= (2, 0):
+    raise SystemExit(f"Runtime bersama harus memakai NumPy 1.x, ditemukan {numpy.__version__}.")
+if pyarrow.__version__ != "17.0.0" or datasets.__version__ != "3.6.0":
+    raise SystemExit(
+        "Versi data runtime tidak sesuai lockfile: "
+        f"datasets={datasets.__version__}, pyarrow={pyarrow.__version__}."
+    )
+print("NumPy:", numpy.__version__)
+print("Datasets:", datasets.__version__)
+print("PyArrow:", pyarrow.__version__)
 
 if not torch.cuda.is_available():
     print("CUDA tidak terdeteksi; pipeline akan memakai CPU.")
