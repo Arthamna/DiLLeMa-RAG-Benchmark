@@ -6,21 +6,24 @@
 # torch needs a code change, the registered patch P5a (dynamo=False).
 #
 #   upstream                     here                       reason
-#   python 3.9                   3.10                       oldest Python with torch 2.13 cu132 wheels
+#   python 3.9                   3.11                       onnxruntime-gpu 1.27 has no cp310 wheel
 #   torch 2.1.0 (cu118)          2.13.0+cu132               sm_120 kernels
 #   onnxruntime-gpu 1.16         1.27.0                     CUDA 13 execution provider
-#   onnx 1.15                    1.23.0                     works with the torch 2.13 exporter
+#   onnx 1.15                    1.15.0                     same (newer onnx needs protobuf>=6)
+#   tokenizers 0.12.1            0.12.1, built from source  same; no cp311 wheel exists
 #   pytorch-lightning 1.7.4      1.9.5 (PL_VERSION)         1.7.x does not support torch 2.x
 #   faiss-gpu/cpu 1.7.4 (conda)  faiss-cpu 1.7.4 (pip)      the upstream CPU option, as a pip wheel
 #   transformers 4.21.0          4.21.0                     same (generation_utils import)
 #   sentence-transformers 2.2.2  2.2.2 + huggingface_hub<0.26  same; the hub pin keeps cached_download
-#   einops 0.6.0, torchmetrics 0.11.4, numpy<2, pandas, scikit-learn, grpcio-tools
+#   einops 0.6.0, torchmetrics 0.11.4, numpy<2, pandas, scikit-learn
+#   protobuf<5 and grpcio-tools<1.63 keep the upstream inference/retrieval_pb2.py
+#   (protobuf 4 generated code) working.
 FROM nvidia/cuda:13.2.1-cudnn-runtime-ubuntu24.04
 COPY --from=ghcr.io/astral-sh/uv:0.12.10 /uv /uvx /bin/
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libgomp1 && rm -rf /var/lib/apt/lists/*
 ENV VIRTUAL_ENV=/opt/venv UV_PYTHON_INSTALL_DIR=/opt/python
-RUN uv venv "$VIRTUAL_ENV" --python 3.10
+RUN uv venv "$VIRTUAL_ENV" --python 3.11
 ENV PATH="/opt/venv/bin:$PATH"
 ARG PL_VERSION=1.9.5
 # The torch wheels for cu132 are about 2.5 GB, and pypi.nvidia.com can be slow.
@@ -35,11 +38,22 @@ ENV UV_HTTP_TIMEOUT=${UV_HTTP_TIMEOUT} UV_HTTP_RETRIES=${UV_HTTP_RETRIES} \
 # torch has its own layer, so a later failure does not download torch again.
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --python "$VIRTUAL_ENV/bin/python" 'torch==2.13.0+cu132' --index-url https://download.pytorch.org/whl/cu132
+# transformers 4.21.0 needs tokenizers<0.13. tokenizers 0.12.1 has no wheel for
+# Python 3.11, so this step builds it from source with the Ubuntu Rust compiler.
+# Rust 1.73 and newer reject the old code with the invalid_reference_casting lint,
+# so RUSTFLAGS allows that lint. The step removes the compiler when it is done.
+RUN --mount=type=cache,target=/root/.cache/uv \
+    apt-get update \
+    && apt-get install -y --no-install-recommends build-essential pkg-config rustc cargo \
+    && RUSTFLAGS="-A invalid_reference_casting" PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 \
+        uv pip install --python "$VIRTUAL_ENV/bin/python" 'tokenizers==0.12.1' \
+    && apt-get purge -y --auto-remove build-essential pkg-config rustc cargo \
+    && rm -rf /var/lib/apt/lists/* /root/.cargo
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --python "$VIRTUAL_ENV/bin/python" \
-        'numpy<2' 'transformers==4.21.0' "pytorch-lightning==${PL_VERSION}" 'torchmetrics==0.11.4' \
+        'tokenizers==0.12.1' 'numpy<2' 'transformers==4.21.0' "pytorch-lightning==${PL_VERSION}" 'torchmetrics==0.11.4' \
         'einops==0.6.0' 'sentence-transformers==2.2.2' 'huggingface_hub<0.26' 'sentencepiece<0.3' \
-        'faiss-cpu==1.7.4' 'onnx==1.23.0' 'onnxruntime-gpu==1.27.0' 'grpcio-tools' 'protobuf<5' \
+        'faiss-cpu==1.7.4' 'onnx==1.15.0' 'onnxruntime-gpu==1.27.0' 'grpcio-tools<1.63' 'protobuf<5' \
         'pandas<2.3' 'scikit-learn<1.6' 'tqdm' 'requests'
 ENV WORKSPACE=/workspace PYTHONUNBUFFERED=1 TOKENIZERS_PARALLELISM=false
 # Copy only the upstream parts. The DiLLeMa glue modules stay out of $WORKSPACE.

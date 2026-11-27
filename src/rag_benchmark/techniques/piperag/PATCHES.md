@@ -35,7 +35,8 @@ import was changed.
 
 Library-version deviations (environment only, no code change) are listed in
 `docker/Dockerfile.piperag` at the repository root: `torch 2.13+cu132` (needed for `sm_120`),
-`onnxruntime-gpu 1.27` (CUDA 13), and `pytorch-lightning 1.9.5` (1.7.x does not
+`onnxruntime-gpu 1.27` (CUDA 13; it needs Python 3.11, so `tokenizers 0.12.1`
+is built from source), and `pytorch-lightning 1.9.5` (1.7.x does not
 support torch 2.x). `transformers==4.21.0` stays pinned as in upstream, so
 `transformers.generation_utils.GenerationMixin` imports unchanged.
 

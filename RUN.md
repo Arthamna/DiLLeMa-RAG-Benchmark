@@ -7,7 +7,7 @@ yang di-copy apa adanya ke `src/rag_benchmark/techniques/piperag/` (`src/`, `qa/
 `inference/`, `data/model/`). Patch minimal tercatat di
 `src/rag_benchmark/techniques/piperag/PATCHES.md`, tanpa komentar tambahan di kode
 upstream. Kode itu berjalan di image Docker
-`piperag` (`docker/Dockerfile.piperag`) dengan Python 3.10, `torch 2.13.0+cu132`
+`piperag` (`docker/Dockerfile.piperag`) dengan Python 3.11, `torch 2.13.0+cu132`
 (`sm_120`), `transformers 4.21.0` seperti upstream, `pytorch-lightning 1.9.5`,
 dan `onnxruntime-gpu 1.27`. Host benchmark tidak lagi memerlukan ONNX Runtime
 atau FAISS. Driver NVIDIA minimal 580 (R595+ direkomendasikan) dan NVIDIA
@@ -218,22 +218,20 @@ bash scripts/setup_ubuntu.sh
 ```
 
 ```
+mkdir -p artifacts/benchmarks
 
-bash -lc '
+nohup bash -lc '
 set -euo pipefail
-
-cd /home/ds/riset/DiLLeMa-RAG-Benchmark
 
 set -a
 source .env
 set +a
 
 export CC="$(command -v gcc)"
+export PYTHONUNBUFFERED=1
 
-# Periksa snapshot Qwen sesuai .env.
 test -f "${HF_MODEL_NAME:?Isi HF_MODEL_NAME di .env}/config.json"
 
-# Tempatkan checkpoint sesuai model_dir pada kedua YAML.
 MODEL_DIR=src/rag_benchmark/techniques/piperag/data/model
 mkdir -p "$MODEL_DIR"
 
@@ -244,19 +242,32 @@ fi
 test -s "$MODEL_DIR/model.ckpt"
 test -f "$MODEL_DIR/retro.json"
 
-# Siapkan container RETRO/PipeRAG.
 docker compose build piperag
 
-# Jalankan ITS dan UniQA secara berurutan.
-for dataset in its uniqa; do
+for dataset in its; do
+  echo "=== Mulai ${dataset}: $(date -Is) ==="
+
   .venv/bin/python -m rag_benchmark doctor \
     --config "configs/experiments/${dataset}.yaml"
 
-  .venv/bin/python -m rag_benchmark benchmark \
+  .venv/bin/python -u -m rag_benchmark benchmark \
     --config "configs/experiments/${dataset}.yaml" \
     --techniques dillema,retro,piperag \
     --stage all \
     --output "artifacts/benchmarks/${dataset}"
+
+  echo "=== Selesai ${dataset}: $(date -Is) ==="
 done
-'
+
+echo "=== Seluruh benchmark selesai ==="
+' > artifacts/benchmarks/its.log 2>&1 < /dev/null &
+
+echo "$!" > artifacts/benchmarks/its.pid
+echo "PID: $(cat artifacts/benchmarks/its.pid)"
+```
+
+
+
+```
+tail -n 100 -f artifacts/benchmarks/its-uniqa.log
 ```
