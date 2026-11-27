@@ -92,7 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
     benchmark.add_argument("--config", type=Path, required=True)
     benchmark.add_argument("--stage", choices=("index", "evaluate", "all"), required=True)
     benchmark.add_argument("--output", type=Path, required=True)
-    benchmark.add_argument("--techniques", help="Comma-separated subset of dillema,bge_m3,self_rag,rank_zephyr,retro,piperag")
+    benchmark.add_argument("--techniques", help="Comma-separated subset of dillema,retro,piperag")
     benchmark.add_argument("-d", "--detach", action="store_true")
     doctor = subparsers.add_parser("doctor", help="Validate the upstream PipeRAG container, assets, vendored files and indexes")
     doctor.add_argument("--config", type=Path, required=True)
@@ -107,7 +107,7 @@ def _single_run(args, parser):
 
 
 def _single_run_locked(args, parser):
-    from .benchmark import ExperimentSpec, _dillema_index_root, _local_runner
+    from .benchmark import ExperimentSpec, _dillema_index_root
     from .shared.datasets import load_dataset
     from .techniques.dillema.config import PipelineConfig
     from .techniques.dillema.runner import run_evaluate as evaluate_dillema
@@ -124,18 +124,11 @@ def _single_run_locked(args, parser):
         return evaluate_dillema("dillema", args.dataset, root, args.output, args.source)
     if args.config is None:
         parser.error("This technique requires --config")
-    group = ("bge_m3" if args.technique.startswith("bge_m3_") else
-             "self_rag" if args.technique.startswith("self_rag_") else args.technique)
-    spec = ExperimentSpec.load(args.config, group)
+    spec = ExperimentSpec.load(args.config, args.technique)
     if args.dataset != spec.dataset:
         parser.error("--dataset must match the experiment YAML")
     spec = replace(spec, source=args.source or spec.source, index_root=args.index_root or spec.index_root)
     bundle = load_dataset(spec.dataset, spec.source)
-    if group in {"bge_m3", "self_rag"}:
-        runner = _local_runner(group)
-        if args.command == "index":
-            return runner.run_index(spec, bundle)
-        return runner.run_evaluate(spec, bundle, args.output, (args.technique,))
     if args.command == "index":
         if args.technique == "dillema":
             return index_dillema(

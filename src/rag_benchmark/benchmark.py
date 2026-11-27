@@ -27,14 +27,10 @@ from .techniques.piperag.config import PaperEvaluationConfig, RetroConfig
 from .techniques.piperag.runner import run_evaluate as evaluate_retro
 from .techniques.piperag.runner import run_index as index_retro
 from .techniques.piperag.runner import run_paper_evaluation
-from .techniques.bge_m3.config import BgeM3Config
-from .techniques.self_rag.config import SelfRagConfig
-from .techniques.rank_zephyr.config import RankZephyrConfig
 
 DEFAULT_TECHNIQUES = ("dillema", "retro", "piperag")
-TECHNIQUE_GROUPS = ("dillema", "bge_m3", "self_rag", "rank_zephyr", "retro", "piperag")
-SHARED_GENERATOR_GROUPS = frozenset({"dillema", "bge_m3", "rank_zephyr"})
-LOCAL_GROUPS = ("bge_m3", "self_rag", "rank_zephyr")
+TECHNIQUE_GROUPS = ("dillema", "retro", "piperag")
+SHARED_GENERATOR_GROUPS = frozenset({"dillema"})
 LOGGER = logging.getLogger(__name__)
 
 
@@ -69,10 +65,6 @@ class ExperimentSpec:
     piperag: PipeRagConfig | None
     paper: PaperEvaluationConfig
     techniques: tuple[str, ...] = DEFAULT_TECHNIQUES
-    top_k: int = 10
-    bge_m3: BgeM3Config | None = None
-    self_rag: SelfRagConfig | None = None
-    rank_zephyr: RankZephyrConfig | None = None
 
     @classmethod
     def load(cls, path: Path, techniques=None) -> "ExperimentSpec":
@@ -85,14 +77,6 @@ class ExperimentSpec:
         configured = raw.get("techniques")
         selected = requested or parse_techniques(DEFAULT_TECHNIQUES if configured is None else configured)
         remote_selected = bool({"retro", "piperag"} & set(selected))
-        local_configs = {}
-        for name, config_type in (("bge_m3", BgeM3Config), ("self_rag", SelfRagConfig),
-                                  ("rank_zephyr", RankZephyrConfig)):
-            if name in selected:
-                config = config_type.from_dict(raw.get(name) or {}, base)
-                if config is None:
-                    raise ValueError(f"Selected technique is not enabled in the experiment YAML: {name}")
-                local_configs[name] = config
         generator = (GenerationSpec.from_dict(raw.get("generator") or {})
                      if SHARED_GENERATOR_GROUPS & set(selected) else None)
         retro = RetroConfig.from_dict(raw.get("retro") or {}, base) if remote_selected else None
@@ -110,8 +94,6 @@ class ExperimentSpec:
             piperag=piperag,
             paper=PaperEvaluationConfig.from_dict((raw.get("paper_evaluation") or {}) if remote_selected else {}),
             techniques=selected,
-            top_k=int(retrieval.get("top_k", 10)),
-            **local_configs,
         ).validate()
 
     def validate(self) -> "ExperimentSpec":
@@ -121,10 +103,6 @@ class ExperimentSpec:
             raise ValueError("evaluation.split must be test or all")
         if self.candidates <= 0:
             raise ValueError("retrieval.candidates must be positive")
-        if {"bge_m3", "rank_zephyr"} & set(self.techniques) and not 0 < self.top_k <= self.candidates:
-            raise ValueError("retrieval.top_k must be positive and cannot exceed candidates")
-        if self.self_rag is not None and self.self_rag.ndocs > self.candidates:
-            raise ValueError("self_rag.ndocs cannot exceed retrieval.candidates")
         if self.generator is not None:
             if self.generator.max_tokens != 128:
                 raise ValueError("Official benchmark requires generator.max_tokens=128")
@@ -147,12 +125,6 @@ class ExperimentSpec:
             "piperag": self.piperag.public_dict() if self.piperag else None,
             "paper_evaluation": asdict(self.paper), "techniques": list(self.techniques),
         }
-        if {"bge_m3", "rank_zephyr"} & set(self.techniques):
-            result["retrieval"]["top_k"] = self.top_k
-        for name in LOCAL_GROUPS:
-            config = getattr(self, name)
-            if config is not None:
-                result[name] = {"enabled": True, **config.public_dict()}
         return result
 
     def fingerprint(self) -> str:
@@ -173,15 +145,6 @@ class ExperimentSpec:
 
 def _dillema_index_root(spec: ExperimentSpec) -> Path:
     return spec.index_root / "dillema" / spec.index_fingerprint()[:16]
-
-
-def _local_runner(name: str):
-    """Import only the selected technique's runtime dependencies."""
-    from importlib import import_module
-
-    if name not in LOCAL_GROUPS:
-        raise ValueError(f"Unsupported local technique group: {name}")
-    return import_module(f".techniques.{name}.runner", __package__)
 
 
 def _gpu_lock_root() -> Path:
@@ -269,12 +232,6 @@ def _run_benchmark_locked(spec: ExperimentSpec, stage: str, output: Path) -> dic
                 pipeline_config=replace(PipelineConfig.from_env(), retrieval_candidates=spec.candidates),
             )
             release_cuda_memory("DiLLeMa indexing phase")
-        for name in LOCAL_GROUPS:
-            if name in selected:
-                try:
-                    result["index"][name] = _local_runner(name).run_index(spec, bundle)
-                finally:
-                    release_cuda_memory(f"{name} indexing phase")
         if remote:
             result["index"]["retro_piperag"] = index_retro(spec, bundle)
     if stage in {"evaluate", "all"}:
@@ -289,12 +246,6 @@ def _run_benchmark_locked(spec: ExperimentSpec, stage: str, output: Path) -> dic
             )
             reports["dillema"] = summarize(read_predictions(output / "dillema" / "predictions.jsonl"))
             write_json(output / "dillema" / "metrics.json", reports["dillema"])
-        for name in LOCAL_GROUPS:
-            if name in selected:
-                try:
-                    reports.update(_local_runner(name).run_evaluate(spec, bundle, output))
-                finally:
-                    release_cuda_memory(f"{name} evaluation phase")
         if remote:
             # Upstream PipeRAG scripts run as short-lived container processes, so no
             # GPU state stays resident between phases.
@@ -306,12 +257,10 @@ def _run_benchmark_locked(spec: ExperimentSpec, stage: str, output: Path) -> dic
         "schema_version": 3, "created_at": _now(), "stage": stage,
         "experiment_fingerprint": spec.fingerprint(), "corpus_fingerprint": corpus_fingerprint,
         "config": spec.public_dict(),
-        "comparability": {
-            **({"dillema_vs_retro": "cross-model", "retro_vs_piperag": "controlled-same-checkpoint"}
-               if remote else {}),
-            **({"self_rag_vs_shared_generator": "cross-model"}
-               if "self_rag" in selected and SHARED_GENERATOR_GROUPS & selected else {}),
-        },
+        "comparability": (
+            {"dillema_vs_retro": "cross-model", "retro_vs_piperag": "controlled-same-checkpoint"}
+            if remote else {}
+        ),
         "result": result,
     }
     write_json(output / "manifest.json", manifest)

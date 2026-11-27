@@ -12,27 +12,18 @@ fi
 uv python install
 
 if [[ "${INSTALL_QUANTIZED:-1}" == "1" ]]; then
-  uv sync --locked --extra api --extra dev --extra hf --extra quantized --extra paper --extra bge-m3 --extra self-rag
+  uv sync --locked --extra api --extra dev --extra hf --extra quantized --extra paper
 else
-  uv sync --locked --extra api --extra dev --extra hf --extra paper --extra bge-m3 --extra self-rag
+  uv sync --locked --extra api --extra dev --extra hf --extra paper
 fi
 
 uv run --no-sync python - <<'PY'
-import datasets
 import numpy
-import pyarrow
 import torch
 
 if tuple(int(value) for value in numpy.__version__.split(".")[:2]) >= (2, 0):
     raise SystemExit(f"Runtime bersama harus memakai NumPy 1.x, ditemukan {numpy.__version__}.")
-if pyarrow.__version__ != "17.0.0" or datasets.__version__ != "3.6.0":
-    raise SystemExit(
-        "Versi data runtime tidak sesuai lockfile: "
-        f"datasets={datasets.__version__}, pyarrow={pyarrow.__version__}."
-    )
 print("NumPy:", numpy.__version__)
-print("Datasets:", datasets.__version__)
-print("PyArrow:", pyarrow.__version__)
 
 if not torch.cuda.is_available():
     print("CUDA tidak terdeteksi; pipeline akan memakai CPU.")
@@ -57,4 +48,3 @@ print("CUDA smoke test:", torch.ones(1, device="cuda"))
 PY
 echo "Setup selesai. Jalankan command project dengan: uv run --no-sync <command>"
 echo "Build image upstream RETRO/PipeRAG dengan: docker compose build piperag"
-echo "Untuk RankZephyr, jalankan: bash scripts/setup_rank_zephyr_ubuntu.sh (empat teknik lokal tidak memerlukan Docker/Java)."
