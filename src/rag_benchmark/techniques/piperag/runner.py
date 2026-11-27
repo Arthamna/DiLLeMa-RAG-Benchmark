@@ -126,6 +126,7 @@ def _build_index(spec, ws: Workspace, documents, rel: Path, log: Path) -> dict[s
     ws.run(ws.shell(" && ".join([
         "cd src/data",
         _sh(["python", "train_faiss_index.py", "--spec", f"{d}/index.spec.json", "--index-type", index_type,
+             "--max-training-vectors", str(num_chunks),
              "--output", f"{d}/{trained_index_name(index_type)}"]),
         _sh(["python", "populate_faiss_index.py", "--spec", f"{d}/index.spec.json",
              "--trained-index", f"{d}/{trained_index_name(index_type)}",
