@@ -210,19 +210,53 @@ kualitas Indonesia/Italia yang rendah harus dicatat sebagai keterbatasan model.
 # NEWEST
 
 
+```
 sudo apt-get update
-sudo apt-get install -y build-essential python3-dev
+sudo apt-get install -y build-essential python3-dev curl ca-certificates
+
+bash scripts/setup_ubuntu.sh
+```
+
+```
 
 bash -lc '
 set -euo pipefail
+
+cd /home/ds/riset/DiLLeMa-RAG-Benchmark
+
 set -a
 source .env
-export CC="$(command -v gcc)"
 set +a
-for technique in dillema bge_m3 self_rag rank_zephyr; do
+
+export CC="$(command -v gcc)"
+
+# Periksa snapshot Qwen sesuai .env.
+test -f "${HF_MODEL_NAME:?Isi HF_MODEL_NAME di .env}/config.json"
+
+# Tempatkan checkpoint sesuai model_dir pada kedua YAML.
+MODEL_DIR=src/rag_benchmark/techniques/piperag/data/model
+mkdir -p "$MODEL_DIR"
+
+if [ ! -s "$MODEL_DIR/model.ckpt" ]; then
+  cp --reflink=auto models/model.ckpt "$MODEL_DIR/model.ckpt"
+fi
+
+test -s "$MODEL_DIR/model.ckpt"
+test -f "$MODEL_DIR/retro.json"
+
+# Siapkan container RETRO/PipeRAG.
+docker compose build piperag
+
+# Jalankan ITS dan UniQA secara berurutan.
+for dataset in its uniqa; do
+  .venv/bin/python -m rag_benchmark doctor \
+    --config "configs/experiments/${dataset}.yaml"
+
   .venv/bin/python -m rag_benchmark benchmark \
-    --config configs/experiments/rankify-pipe-retro-90-its.yaml \
-    --techniques "$technique" --stage all \
-    --output "artifacts/benchmarks/pipe-retro-90-its-${technique}"
+    --config "configs/experiments/${dataset}.yaml" \
+    --techniques dillema,retro,piperag \
+    --stage all \
+    --output "artifacts/benchmarks/${dataset}"
 done
 '
+```

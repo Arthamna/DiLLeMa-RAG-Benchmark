@@ -23,8 +23,20 @@ ENV VIRTUAL_ENV=/opt/venv UV_PYTHON_INSTALL_DIR=/opt/python
 RUN uv venv "$VIRTUAL_ENV" --python 3.10
 ENV PATH="/opt/venv/bin:$PATH"
 ARG PL_VERSION=1.9.5
-RUN uv pip install --python "$VIRTUAL_ENV/bin/python" --no-cache 'torch==2.13.0+cu132' --index-url https://download.pytorch.org/whl/cu132 \
-    && uv pip install --python "$VIRTUAL_ENV/bin/python" --no-cache \
+# The torch wheels for cu132 are about 2.5 GB, and pypi.nvidia.com can be slow.
+# uv waits up to UV_HTTP_TIMEOUT seconds for each request and retries
+# UV_HTTP_RETRIES times. Raise both with --build-arg on a slow network.
+# A BuildKit cache mount keeps the downloaded wheels when a build fails, so the
+# next build downloads only the missing wheels. The cache is not in the image.
+ARG UV_HTTP_TIMEOUT=600
+ARG UV_HTTP_RETRIES=10
+ENV UV_HTTP_TIMEOUT=${UV_HTTP_TIMEOUT} UV_HTTP_RETRIES=${UV_HTTP_RETRIES} \
+    UV_CONCURRENT_DOWNLOADS=4 UV_LINK_MODE=copy
+# torch has its own layer, so a later failure does not download torch again.
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --python "$VIRTUAL_ENV/bin/python" 'torch==2.13.0+cu132' --index-url https://download.pytorch.org/whl/cu132
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --python "$VIRTUAL_ENV/bin/python" \
         'numpy<2' 'transformers==4.21.0' "pytorch-lightning==${PL_VERSION}" 'torchmetrics==0.11.4' \
         'einops==0.6.0' 'sentence-transformers==2.2.2' 'huggingface_hub<0.26' 'sentencepiece<0.3' \
         'faiss-cpu==1.7.4' 'onnx==1.23.0' 'onnxruntime-gpu==1.27.0' 'grpcio-tools' 'protobuf<5' \
