@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "dillema-rag-benchmark"
 version = "0.3.0"
-description = "DiLLeMa, BGE-M3, Self-RAG, RankZephyr, RETRO and PipeRAG benchmark for ITS and UniQA"
+description = "DiLLeMa, BGE-M3, Self-RAG, RankZephyr, RETRO and PipeRAG benchmark for ITS and UniQA (RETRO/PipeRAG run from vendored upstream in Docker)"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -34,19 +34,6 @@ bge-m3 = [
 ]
 self-rag = ["sentencepiece>=0.2,<1", "protobuf>=4,<8"]
 paper = ["matplotlib>=3.8,<4"]
-retrieval = [
-  "faiss-cpu==1.9.0",
-  "torch==2.13.0",
-  "transformers>=4.41,<5",
-]
-inference = [
-  "einops==0.7.0",
-  "onnx==1.23.0",
-  "onnxruntime-gpu==1.27.0",
-  "sentencepiece>=0.1.99,<0.3",
-  "torch==2.13.0",
-  "transformers>=4.41,<5",
-]
 
 [project.scripts]
 rag-benchmark = "rag_benchmark.cli:main"
@@ -57,9 +44,6 @@ package-dir = {"" = "src"}
 [tool.setuptools.packages.find]
 where = ["src"]
 exclude = ["rag_benchmark.techniques.rank_zephyr.worker_env*"]
-
-[tool.setuptools.package-data]
-"rag_benchmark._vendor.piperag" = ["LICENSE", "README.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

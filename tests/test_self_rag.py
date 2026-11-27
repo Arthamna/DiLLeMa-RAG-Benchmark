@@ -285,7 +285,7 @@ def spec_and_bundle(tmp_path):
     spec = ExperimentSpec(
         dataset="its", source=tmp_path, index_root=tmp_path / "indexes",
         candidates=2, top_k=1, evaluation_split="test", generator=None,
-        retro=None, piperag=None, services=None, paper=PaperEvaluationConfig(),
+        retro=None, piperag=None, paper=PaperEvaluationConfig(),
         self_rag=replace(SelfRagConfig(), ndocs=2), techniques=("self_rag",),
     )
     return spec, DatasetBundle(documents, questions)
@@ -397,7 +397,7 @@ def test_benchmark_runs_self_rag_alone(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "run_evaluate", lambda spec, data, output: calls.append("evaluate") or {})
     manifest = benchmark.run_benchmark(config, "all", tmp_path / "run", "self_rag")
     assert calls == ["index", "evaluate"]
-    assert manifest["config"]["services"] is None
+    assert manifest["config"]["retro"] is None
     assert manifest["result"]["techniques"] == ["self_rag"]
     assert manifest["result"]["index"] == {"self_rag": {"status": "complete"}}
 

@@ -1,0 +1,38 @@
+# Upstream PipeRAG (third_party/piperag @ b6eb158) in its original $WORKSPACE layout.
+#
+# Versions follow piperag/README.md except where the RTX 50 series (sm_120)
+# forces a newer stack. Every deviation is listed here; no code change is needed
+# for them except the registered P5a (torch.onnx.export dynamo=False).
+#
+#   upstream                     here                       reason
+#   python 3.9                   3.10                       oldest Python with torch 2.13 cu132 wheels
+#   torch 2.1.0 (cu118)          2.13.0+cu132               sm_120 kernels
+#   onnxruntime-gpu 1.16         1.27.0                     CUDA 13 execution provider
+#   onnx 1.15                    1.23.0                     opset/IR compatible with torch 2.13 exporter
+#   pytorch-lightning 1.7.4      1.9.5 (PL_VERSION)         1.7.x predates torch 2.x support
+#   faiss-gpu/cpu 1.7.4 (conda)  faiss-cpu 1.7.4 (pip)      upstream CPU-only option; pip wheel
+#   transformers 4.21.0          4.21.0                     unchanged (generation_utils import)
+#   sentence-transformers 2.2.2  2.2.2 + huggingface_hub<0.26  unchanged; hub pin keeps cached_download
+#   einops 0.6.0, torchmetrics 0.11.4, numpy<2, pandas, scikit-learn, grpcio-tools
+FROM nvidia/cuda:13.2.1-cudnn-runtime-ubuntu24.04
+COPY --from=ghcr.io/astral-sh/uv:0.12.10 /uv /uvx /bin/
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libgomp1 && rm -rf /var/lib/apt/lists/*
+ENV VIRTUAL_ENV=/opt/venv UV_PYTHON_INSTALL_DIR=/opt/python
+RUN uv venv "$VIRTUAL_ENV" --python 3.10
+ENV PATH="/opt/venv/bin:$PATH"
+ARG PL_VERSION=1.9.5
+RUN uv pip install --python "$VIRTUAL_ENV/bin/python" --no-cache 'torch==2.13.0+cu132' --index-url https://download.pytorch.org/whl/cu132 \
+    && uv pip install --python "$VIRTUAL_ENV/bin/python" --no-cache \
+        'numpy<2' 'transformers==4.21.0' "pytorch-lightning==${PL_VERSION}" 'torchmetrics==0.11.4' \
+        'einops==0.6.0' 'sentence-transformers==2.2.2' 'huggingface_hub<0.26' 'sentencepiece<0.3' \
+        'faiss-cpu==1.7.4' 'onnx==1.23.0' 'onnxruntime-gpu==1.27.0' 'grpcio-tools' 'protobuf<5' \
+        'pandas<2.3' 'scikit-learn<1.6' 'tqdm' 'requests'
+ENV WORKSPACE=/workspace PYTHONUNBUFFERED=1 TOKENIZERS_PARALLELISM=false
+COPY third_party/piperag /workspace
+WORKDIR /workspace
+RUN mkdir -p /workspace/data/datasets /workspace/plots /workspace/inference/performance \
+        /workspace/src/onnx_retro_encoder /workspace/src/onnx_retro_decoder \
+    && cd /workspace/qa && python -c "import sys; sys.path.append('../src'); import faiss_retrieval, train_retro, modeling_retro" \
+    && cd /workspace/inference && python -c "import sys; sys.path.append('../src'); import inference_client, faiss_server, performance_model"
+CMD ["bash"]

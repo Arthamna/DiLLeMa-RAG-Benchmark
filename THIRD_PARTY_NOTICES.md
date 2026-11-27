@@ -9,11 +9,13 @@ are not redistributed by this repository.
 
 ## PipeRAG
 
-The ONNX inference model, stale retrieval schedule, and performance-model
-conventions are derived from
-[amazon-science/piperag](https://github.com/amazon-science/piperag), commit
-`b6eb158`, licensed under Apache License 2.0. The minimum inference source and
-upstream license are vendored under `src/rag_benchmark/_vendor/piperag/`.
+The RETRO/PipeRAG model, QA, perplexity, performance-model and latency code is
+vendored from [amazon-science/piperag](https://github.com/amazon-science/piperag),
+commit `b6eb158`, licensed under Apache License 2.0, under `third_party/piperag/`
+together with its `LICENSE`, `NOTICE` and `ATTRIBUTION.txt`. Modifications are
+limited to the patches listed in `third_party/piperag/PATCHES.md` (marked
+`[DiLLeMa Pn]` in the source); `qa/faiss_retrieval.py` is a reconstruction of a
+module upstream references but did not publish.
 
 PipeRAG citation: *PipeRAG: Fast Retrieval-Augmented Generation via Algorithm-
 System Co-design* (Amazon Science). No PipeRAG or RETRO checkpoint is included.

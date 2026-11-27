@@ -1,0 +1,254 @@
+{
+  "upstream": "https://github.com/amazon-science/piperag",
+  "commit": "b6eb158",
+  "hash": "sha256 of file bytes with CRLF normalized to LF",
+  "files": {
+    "ATTRIBUTION.txt": {
+      "upstream_sha256": "ccdfef44cdbe3f2a7464913db9f075e6a461fac5e842fc1ba3774c937a40dcf2",
+      "vendored_sha256": "ccdfef44cdbe3f2a7464913db9f075e6a461fac5e842fc1ba3774c937a40dcf2",
+      "patches": []
+    },
+    "data/model/README.md": {
+      "upstream_sha256": "e5bb41e9b34a67a4ce741ebc09b6ae2765da08b64b3e02e733174ec7e55a453f",
+      "vendored_sha256": "e5bb41e9b34a67a4ce741ebc09b6ae2765da08b64b3e02e733174ec7e55a453f",
+      "patches": []
+    },
+    "data/model/retro.json": {
+      "upstream_sha256": "09e396f61b2e04d31d278d853504433a73beebac0bdcb5c7ee1626104cba3269",
+      "vendored_sha256": "09e396f61b2e04d31d278d853504433a73beebac0bdcb5c7ee1626104cba3269",
+      "patches": []
+    },
+    "inference/demo_retrieval_client.py": {
+      "upstream_sha256": "18f678c983387ce3c50e6de300c229cf1a6671218da69367de20950f7d4f67f1",
+      "vendored_sha256": "18f678c983387ce3c50e6de300c229cf1a6671218da69367de20950f7d4f67f1",
+      "patches": []
+    },
+    "inference/demo_retrieval_server.py": {
+      "upstream_sha256": "749525f782fe1a848d29e3212635e77187ef0e83c8de8e56f54223b188ad5b5f",
+      "vendored_sha256": "749525f782fe1a848d29e3212635e77187ef0e83c8de8e56f54223b188ad5b5f",
+      "patches": []
+    },
+    "inference/evaluate_rag_performance.py": {
+      "upstream_sha256": "9689a9f36329a4b3b26ba507cec9c55bd03ab557c1acdc895961289cbd475433",
+      "vendored_sha256": "9689a9f36329a4b3b26ba507cec9c55bd03ab557c1acdc895961289cbd475433",
+      "patches": []
+    },
+    "inference/faiss_server.py": {
+      "upstream_sha256": "b0d5e590283bf54a8ec434d579ad1663a5700ac466c74c300235624453350f8b",
+      "vendored_sha256": "b0d5e590283bf54a8ec434d579ad1663a5700ac466c74c300235624453350f8b",
+      "patches": []
+    },
+    "inference/inference_client.py": {
+      "upstream_sha256": "d129abeb002c5ed27fec6306be4cc335d172bba11f0a4fdbd9f1961433a74c6f",
+      "vendored_sha256": "a0ff5a976e09febaa3b96f979bac67680cf2b478d09d1ebd7dfd6d805012ca1b",
+      "patches": [
+        "P4"
+      ]
+    },
+    "inference/performance_model.py": {
+      "upstream_sha256": "39b9c788bffc05d0ee698572278f8fcd5c0a577b4ea442f422b25d41677f0f3e",
+      "vendored_sha256": "39b9c788bffc05d0ee698572278f8fcd5c0a577b4ea442f422b25d41677f0f3e",
+      "patches": []
+    },
+    "inference/proto/retrieval.proto": {
+      "upstream_sha256": "318bdfaeec1ed07a25ce30f2a81482298f605dca9ed417b415e554035cc20d78",
+      "vendored_sha256": "318bdfaeec1ed07a25ce30f2a81482298f605dca9ed417b415e554035cc20d78",
+      "patches": []
+    },
+    "inference/README.md": {
+      "upstream_sha256": "f66241cc9ef290d371ac96b1c24d64a32c6aad0f7b621905fe4b0e638614e76e",
+      "vendored_sha256": "f66241cc9ef290d371ac96b1c24d64a32c6aad0f7b621905fe4b0e638614e76e",
+      "patches": []
+    },
+    "inference/retrieval_pb2.py": {
+      "upstream_sha256": "2fd3ed08cd61354682a8e5c1fcca1ee58f5327d25836e368052c4c4707aaf3eb",
+      "vendored_sha256": "2fd3ed08cd61354682a8e5c1fcca1ee58f5327d25836e368052c4c4707aaf3eb",
+      "patches": []
+    },
+    "inference/retrieval_pb2.pyi": {
+      "upstream_sha256": "28d218cc1972dfcc8b00ab450df06c04c84de6f15e34663abb83843d88ee854a",
+      "vendored_sha256": "28d218cc1972dfcc8b00ab450df06c04c84de6f15e34663abb83843d88ee854a",
+      "patches": []
+    },
+    "inference/retrieval_pb2_grpc.py": {
+      "upstream_sha256": "3d43c0210c982808875cba69cc75f5985ae5a87eeaad376861716130e3a9d46e",
+      "vendored_sha256": "3d43c0210c982808875cba69cc75f5985ae5a87eeaad376861716130e3a9d46e",
+      "patches": []
+    },
+    "inference/retriever_client.py": {
+      "upstream_sha256": "cea4be818e2f89b636dfbde53dce2a450b2f025d8f2c660b56bea943901c5cbb",
+      "vendored_sha256": "cea4be818e2f89b636dfbde53dce2a450b2f025d8f2c660b56bea943901c5cbb",
+      "patches": []
+    },
+    "inference/test_retrieval_performance.py": {
+      "upstream_sha256": "d0c31029cc9f197f8ccdd7b2a446a1c049c19b62de360779f39fd6a38f3c0ed2",
+      "vendored_sha256": "d0c31029cc9f197f8ccdd7b2a446a1c049c19b62de360779f39fd6a38f3c0ed2",
+      "patches": []
+    },
+    "inference/test_sbert_performance.py": {
+      "upstream_sha256": "36f59fe0488536dad3d9b83d398944fd95e82e8b9721c31a07372eed7656d2d7",
+      "vendored_sha256": "36f59fe0488536dad3d9b83d398944fd95e82e8b9721c31a07372eed7656d2d7",
+      "patches": []
+    },
+    "LICENSE": {
+      "upstream_sha256": "09e8a9bcec8067104652c168685ab0931e7868f9c8284b66f5ae6edae5f1130b",
+      "vendored_sha256": "09e8a9bcec8067104652c168685ab0931e7868f9c8284b66f5ae6edae5f1130b",
+      "patches": []
+    },
+    "NOTICE": {
+      "upstream_sha256": "d4290ed64c2edd0fce1d84e3f9dfb2881240fe534def76b8cd29ed6af683e287",
+      "vendored_sha256": "d4290ed64c2edd0fce1d84e3f9dfb2881240fe534def76b8cd29ed6af683e287",
+      "patches": []
+    },
+    "qa/compute_f1_score.py": {
+      "upstream_sha256": "ef743fb02dddf3906ae554868c5b2e6522a3c8ca5d568d67cbb70c8e3d9a48c2",
+      "vendored_sha256": "ef743fb02dddf3906ae554868c5b2e6522a3c8ca5d568d67cbb70c8e3d9a48c2",
+      "patches": []
+    },
+    "qa/eval_na_quality.py": {
+      "upstream_sha256": "abd7489f2e296099df00802e12e1b0dc9e9a81c208591ad264ec590c5240207b",
+      "vendored_sha256": "abd7489f2e296099df00802e12e1b0dc9e9a81c208591ad264ec590c5240207b",
+      "patches": []
+    },
+    "qa/faiss_retrieval.py": {
+      "upstream_sha256": null,
+      "vendored_sha256": "d84989b2e96ac58604e0ea58962ab2bbf1ef6d0640cd4f7bd6e9e8db28b106b4",
+      "patches": [
+        "P2"
+      ]
+    },
+    "qa/filter_long_answers.py": {
+      "upstream_sha256": "0dd7fee0059da41ea58d7a1505ff1053568dcadb79d63d6bc6b4dcb1eaea24ce",
+      "vendored_sha256": "0dd7fee0059da41ea58d7a1505ff1053568dcadb79d63d6bc6b4dcb1eaea24ce",
+      "patches": []
+    },
+    "qa/generate_answer_using_faiss.py": {
+      "upstream_sha256": "1b351fad74470f4484727f8e40a6fdccfcbf9da3096d32830ccf694373120895",
+      "vendored_sha256": "55a1d250416088040ec16ae843f9a19c7b2effc40a970db735aba6b4e798b315",
+      "patches": [
+        "P1"
+      ]
+    },
+    "qa/generate_retro_original_using_faiss.py": {
+      "upstream_sha256": "51579398cfb9c1671225bfb8b684c29eb80c9e85fe1601a5e3b80b8476a0e0af",
+      "vendored_sha256": "51579398cfb9c1671225bfb8b684c29eb80c9e85fe1601a5e3b80b8476a0e0af",
+      "patches": []
+    },
+    "qa/load_jsonl.py": {
+      "upstream_sha256": "fb1fcafb6cf505f595613718a0289f6ca9caf008e6197d057e9246881c3e74df",
+      "vendored_sha256": "fb1fcafb6cf505f595613718a0289f6ca9caf008e6197d057e9246881c3e74df",
+      "patches": []
+    },
+    "qa/README.md": {
+      "upstream_sha256": "21fd5aeb9113547f1963b05302ec864dc3db1fa1da830c33dd100ee7d9ab2baa",
+      "vendored_sha256": "21fd5aeb9113547f1963b05302ec864dc3db1fa1da830c33dd100ee7d9ab2baa",
+      "patches": []
+    },
+    "README.md": {
+      "upstream_sha256": "016a9315b65addf40eecbc93bd21718080ee47a5fa2f122528b08e1b589923a2",
+      "vendored_sha256": "016a9315b65addf40eecbc93bd21718080ee47a5fa2f122528b08e1b589923a2",
+      "patches": []
+    },
+    "src/data/embed_chunks.py": {
+      "upstream_sha256": "c02aab2103366e9207c11fb35ab3111edee1f38a7f0a2d238f2055a2d3c3a4e3",
+      "vendored_sha256": "c02aab2103366e9207c11fb35ab3111edee1f38a7f0a2d238f2055a2d3c3a4e3",
+      "patches": []
+    },
+    "src/data/merge_populated_indexes.py": {
+      "upstream_sha256": "7ab067b5b51b29840871e8120f2985f9e6247a586dc28f21d4bd7f4bfa248a72",
+      "vendored_sha256": "7ab067b5b51b29840871e8120f2985f9e6247a586dc28f21d4bd7f4bfa248a72",
+      "patches": []
+    },
+    "src/data/populate_faiss_index.py": {
+      "upstream_sha256": "141c12c92adc0c8ddbb3f462e3acc3e847401af4a4039a61286c9ff476a89e27",
+      "vendored_sha256": "141c12c92adc0c8ddbb3f462e3acc3e847401af4a4039a61286c9ff476a89e27",
+      "patches": []
+    },
+    "src/data/retrieve_neighbours.py": {
+      "upstream_sha256": "be2a403b52aa65d4fd81ac35a0bded01b1da35d1048ccd37a8cb3f97f9acc576",
+      "vendored_sha256": "be2a403b52aa65d4fd81ac35a0bded01b1da35d1048ccd37a8cb3f97f9acc576",
+      "patches": []
+    },
+    "src/data/tokenize_and_chunk.py": {
+      "upstream_sha256": "931306fa993903b94459aa57e7bf37a7be05837516524a9848a43795489df16e",
+      "vendored_sha256": "931306fa993903b94459aa57e7bf37a7be05837516524a9848a43795489df16e",
+      "patches": []
+    },
+    "src/data/train_faiss_index.py": {
+      "upstream_sha256": "ded358f4224a89dc1775c196cb6564563e159baa02c2a242df04b29aac485e1f",
+      "vendored_sha256": "ded358f4224a89dc1775c196cb6564563e159baa02c2a242df04b29aac485e1f",
+      "patches": []
+    },
+    "src/dataset_retro.py": {
+      "upstream_sha256": "5a16fdc3ce18e5ace09b8c54976a10cd624f4f019903ba692efa6171d1e28387",
+      "vendored_sha256": "5a16fdc3ce18e5ace09b8c54976a10cd624f4f019903ba692efa6171d1e28387",
+      "patches": []
+    },
+    "src/evaluate_retro_realtime_retrieval.py": {
+      "upstream_sha256": "619b60c9749fa3bf67a0e3a8c9100c8eb5a8ec33bc51206ae9434b9dcc03186f",
+      "vendored_sha256": "619b60c9749fa3bf67a0e3a8c9100c8eb5a8ec33bc51206ae9434b9dcc03186f",
+      "patches": []
+    },
+    "src/evaluate_staleness_query_doc_similarity.py": {
+      "upstream_sha256": "b36af8a6ebff91000df8426a90f5ea9bee43cf016fb353a035756b942a7775ac",
+      "vendored_sha256": "b36af8a6ebff91000df8426a90f5ea9bee43cf016fb353a035756b942a7775ac",
+      "patches": []
+    },
+    "src/evaluation_perplexity_all.py": {
+      "upstream_sha256": "a76d43695bc317e6adc22a807da36499f96069319a52eebb09d2385a4cd46328",
+      "vendored_sha256": "788af5cb1c8e8761023419648229144d704d3fbbc469450f8d13fa3d056f54b9",
+      "patches": [
+        "P6"
+      ]
+    },
+    "src/evaluation_suite.py": {
+      "upstream_sha256": "a58059649967a0e2fc2be679fb2edb91f443d0daa6a56969e49979e36d8eca9a",
+      "vendored_sha256": "a58059649967a0e2fc2be679fb2edb91f443d0daa6a56969e49979e36d8eca9a",
+      "patches": []
+    },
+    "src/generate_retro_greedy.py": {
+      "upstream_sha256": "077886b250e63ff12538294c6934d2bec7bee7225b84fae7bf8ec0f90c953b08",
+      "vendored_sha256": "077886b250e63ff12538294c6934d2bec7bee7225b84fae7bf8ec0f90c953b08",
+      "patches": []
+    },
+    "src/generate_retro_onnx.py": {
+      "upstream_sha256": "2904cc88a15a3a2eb13b97d69a1c49638a099d859cb54735353a001e5ad8af02",
+      "vendored_sha256": "38df46908d59bd5a9f353d4dd044dfa3233584288d694040da9cf63c1e4b8957",
+      "patches": [
+        "P5a"
+      ]
+    },
+    "src/generate_retro_original.py": {
+      "upstream_sha256": "4c79b02ee211d902ac0b95781ae2f6daef7b11cb0c195e40fd060efa0bcdf7aa",
+      "vendored_sha256": "4c79b02ee211d902ac0b95781ae2f6daef7b11cb0c195e40fd060efa0bcdf7aa",
+      "patches": []
+    },
+    "src/modeling_retro.py": {
+      "upstream_sha256": "b3455514176dce49bceb813a3e491b9a9cd754fb50486678df11899e82cffb28",
+      "vendored_sha256": "b3455514176dce49bceb813a3e491b9a9cd754fb50486678df11899e82cffb28",
+      "patches": []
+    },
+    "src/modeling_retro_inference.py": {
+      "upstream_sha256": "3c2f3c6294c2c2c498d97f3422c71ed7b4b520fc02a7d3b1ae845b655b6aa655",
+      "vendored_sha256": "2314213540d2f981653fc58fe91033be381f9c5fcae81908d2b556c3a3be0925",
+      "patches": [
+        "P3"
+      ]
+    },
+    "src/modeling_retro_original.py": {
+      "upstream_sha256": "6cbd7b127d3cc6fb8aedea1ab5a8784c890a532a2ee017496bb1e42e3a919365",
+      "vendored_sha256": "6cbd7b127d3cc6fb8aedea1ab5a8784c890a532a2ee017496bb1e42e3a919365",
+      "patches": []
+    },
+    "src/retrieval.py": {
+      "upstream_sha256": "d2ec932ff0b7d5f6c6c5002d7e9c2b7c3b07449fa190f76b3d12d409a79ab100",
+      "vendored_sha256": "d2ec932ff0b7d5f6c6c5002d7e9c2b7c3b07449fa190f76b3d12d409a79ab100",
+      "patches": []
+    },
+    "src/train_retro.py": {
+      "upstream_sha256": "081a5d8832a5b3da1a45499f29c53381dba8dde3c05f6c83ab584bc40a929a7b",
+      "vendored_sha256": "081a5d8832a5b3da1a45499f29c53381dba8dde3c05f6c83ab584bc40a929a7b",
+      "patches": []
+    }
+  }
+}

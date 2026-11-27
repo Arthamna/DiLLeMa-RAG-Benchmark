@@ -186,45 +186,22 @@ dengan generator bersama diberi label `cross_model`; delta kualitas tidak
 bisa diatribusikan hanya pada retrieval. Ini juga berlaku pada hasil lama
 yang tidak menyimpan identitas generator/decoding lengkap.
 
-## Persyaratan RTX 5080
+## Persyaratan RTX 5080 (RETRO/PipeRAG upstream)
 
-Runtime RETRO/PipeRAG memakai stack Blackwell yang diadaptasi dari
-`feat/rankify-50`: PyTorch `2.13.0+cu132`, CUDA 13.2/cuDNN 9, ONNX Runtime GPU
-1.27, dan Python 3.11–3.12. RTX 5080 memiliki compute capability 12.0
-(`sm_120`). Driver NVIDIA minimal untuk keluarga CUDA 13.x adalah 580; driver
-R595 atau lebih baru direkomendasikan untuk toolkit CUDA 13.2.
-
-Verifikasi host sebelum build:
+RETRO/PipeRAG dijalankan dari kode upstream `amazon-science/piperag@b6eb158`
+yang di-vendor apa adanya di `third_party/piperag/` (patch minimal tercatat di
+`third_party/piperag/PATCHES.md`). Kode itu berjalan di image Docker
+`piperag` (`docker/Dockerfile.piperag`) dengan Python 3.10, `torch 2.13.0+cu132`
+(`sm_120`), `transformers 4.21.0` seperti upstream, `pytorch-lightning 1.9.5`,
+dan `onnxruntime-gpu 1.27`. Host benchmark tidak lagi memerlukan ONNX Runtime
+atau FAISS. Driver NVIDIA minimal 580 (R595+ direkomendasikan) dan NVIDIA
+Container Toolkit wajib ada.
 
 ```bash
 nvidia-smi
-docker run --rm --gpus all \
-  nvidia/cuda:13.2.1-base-ubuntu24.04 nvidia-smi
+docker run --rm --gpus all nvidia/cuda:13.2.1-base-ubuntu24.04 nvidia-smi
+docker compose build piperag
 ```
-
-Sesudah `bash scripts/setup_ubuntu.sh`, script memeriksa versi runtime CUDA,
-`sm_120`, provider ONNX CUDA, dan menjalankan alokasi tensor GPU. Perubahan
-versi runtime ikut masuk fingerprint, sehingga artifact ONNX lama otomatis
-dibangun ulang. Export pertama dapat memakai RAM/VRAM jauh lebih besar daripada
-steady-state inference; pastikan tidak ada model lokal lain yang memakai GPU.
-
-Jika instalasi host pernah berhenti dengan `ImportError: libcudart.so.13`, uji
-environment dengan PyTorch diimpor sebelum ONNX Runtime:
-
-```bash
-uv run --no-sync python - <<'PY'
-import torch
-import onnxruntime as ort
-
-print("PyTorch:", torch.__version__, "CUDA:", torch.version.cuda)
-print("ONNX Runtime:", ort.__version__)
-print("Providers:", ort.get_available_providers())
-PY
-```
-
-Wheel PyTorch membawa library CUDA 13 yang diperlukan; tidak perlu menyalin
-`libcudart.so.13` ke `/usr/lib` atau membuat symlink manual. Urutan import di
-atas penting ketika CUDA Toolkit 13 tidak dipasang secara global pada host.
 
 ## 1. Menyiapkan checkpoint RETRO di VPS
 
@@ -336,198 +313,106 @@ Setelah hash tersimpan, arsip 6,90 GB boleh dihapus untuk menghemat ruang:
 rm -- models/retro-upstream.zip
 ```
 
-Verifikasi nama, permission, dan mount Compose sebelum membangun service:
+Verifikasi berkas sebelum menjalankan benchmark:
 
 ```bash
 ls -lh models/model.ckpt models/retro.json
-docker compose config >/dev/null
 ```
 
-Jika `RETRO_MODEL_DIR` di `.env` diarahkan ke lokasi lain, kedua file tersebut
-harus ada di direktori itu. Di dalam container inference keduanya tetap terlihat
-sebagai `/models/model.ckpt` dan `/models/retro.json`.
+`retro.model_dir` di YAML (default `../../models` relatif terhadap
+`configs/experiments/`) di-mount read-only ke `$WORKSPACE/data/model`, lokasi
+yang di-hard-code upstream (`evaluation_perplexity_all.py`).
 
-## 2. Setup service dan environment
+## 2. Setup dan doctor
 
-1. Salin `.env.example` ke `.env`; isi model/kredensial DiLLeMa dan, bila perlu,
-   ubah direktori volume Compose.
-2. Jalankan `bash scripts/setup_ubuntu.sh`.
-3. Jalankan `docker compose up --build -d`.
-4. Jalankan `doctor` untuk preset target.
-5. Jalankan stage `all` dan simpan output ITS/UniQA di direktori berbeda.
+1. Salin `.env.example` ke `.env`; isi model/kredensial DiLLeMa.
+2. Jalankan `bash scripts/setup_ubuntu.sh` (environment host).
+3. Jalankan `docker compose build piperag`.
+4. Jalankan `doctor`:
 
 ```bash
-cp .env.example .env
-mkdir -p artifacts/onnx artifacts/indexes artifacts/huggingface
-bash scripts/setup_ubuntu.sh
-docker compose up --build -d
-
 set -a; source .env; set +a
-
-uv run --no-sync python -m rag_benchmark doctor \
-  --config configs/experiments/its.yaml
-
-uv run --no-sync python -m rag_benchmark benchmark \
-  --config configs/experiments/its.yaml --stage all \
-  --output artifacts/benchmarks/its
-
-uv run --no-sync python -m rag_benchmark benchmark \
-  --config configs/experiments/uniqa.yaml --stage all \
-  --output artifacts/benchmarks/uniqa
+uv run --no-sync python -m rag_benchmark doctor --config configs/experiments/its.yaml
 ```
 
-Saat `Configure` pertama, inference memuat checkpoint, mengekspor ONNX, lalu
-memeriksa parity PyTorch–ONNX sebelum QA dimulai. Error `Add ... LeftShape
-{1,1,1,64}, RightShape {1,1,65,65}` menandakan image lama yang masih memakai
-KV-cache parity check sebelum perbaikan isolasi state. Rebuild dan recreate hanya
-service inference, lalu pastikan simbol perbaikannya tersedia:
+`doctor` menjalankan container `piperag` dan memeriksa CUDA, `sm_120`,
+provider ONNX CUDA, versi `transformers 4.21.x`, keberadaan checkpoint,
+kecocokan berkas vendor dengan `third_party/piperag/PROVENANCE.json`, dan
+berkas index pada manifest.
+
+## 3. Alur upstream yang dijalankan
+
+Semua perhitungan dilakukan script upstream; benchmark hanya menyiapkan input
+domain dan membaca output. Data, index, dan output upstream berada di
+`retro.data_dir` (default `artifacts/piperag/`, di-mount ke
+`$WORKSPACE/data/datasets`).
+
+| Stage | Script upstream (cwd) | Catatan domain |
+|---|---|---|
+| index | `src/data/tokenize_and_chunk.py` → `embed_chunks.py` → `train_faiss_index.py` → `populate_faiss_index.py` | Satu index per koleksi (`its`, `uniqa_en`, `uniqa_it`) untuk QA, plus index `paper_db` (tanpa hold-out 10%) dan chunk `paper_val`. `index_type: auto` = `IVF{nlist},PQ64`, `nlist` = pangkat 2 dengan ≥39 vektor/list. |
+| QA | `qa/generate_answer_using_faiss.py` | RETRO `--use-stale 0`, PipeRAG `--use-stale 1`; `--min_len = --max_len = 64 + max_new_tokens`; `no_repeat_ngram_size=3`. Skor tambahan dari `qa/eval_na_quality.py`. |
+| perplexity | `src/evaluation_perplexity_all.py --mode original/stale/stale_dynamic_nprobe` | Grid nprobe {1..64} × interval {64,32,16,8} sesuai upstream. |
+| profil | `inference/test_sbert_performance.py`, `test_retrieval_performance.py`, `inference_client.py --mode profile_local_generation`, `src/generate_retro_onnx.py` | Pickle performa di `artifacts/piperag/_performance/`. |
+| latency | `inference/faiss_server.py` (+`--use_perf_model`) dan `evaluate_rag_performance.py --mode fixed_nprobe/dynamic_nprobe` | Server dan client berjalan dalam satu container. |
+
+Hasil gabungan perplexity×latency ditulis ke `<output>/paper/pareto.{json,csv,png}`;
+DataFrame mentah upstream ke `paper/perplexity_upstream.json` dan
+`paper/latency_upstream.json`.
 
 ```bash
-docker compose build inference
-docker compose up -d --force-recreate inference
-docker compose exec inference /opt/venv/bin/python -c \
-  'from rag_benchmark.techniques.retro.onnx_runtime import clone_past_key_values; print("KV-cache fix loaded")'
-```
-
-Artifact ONNX dari Configure yang gagal tidak memiliki manifest valid dan akan
-ditimpa otomatis pada percobaan berikutnya; tidak perlu menghapus checkpoint.
-
-Selisih kernel FP32 yang sangat kecil dapat berbeda antar-generasi GPU. Parity
-tetap mewajibkan token argmax yang sama, dengan batas absolut default `0.002`
-untuk encoder dan decoder. Nilainya direkam dalam manifest dan dapat diatur di
-`.env` melalui `RETRO_ONNX_ENCODER_ATOL` dan `RETRO_ONNX_DECODER_ATOL`. Jangan
-menaikkan nilai tersebut hanya untuk melewati perbedaan token (`token_equal=false`).
-
-Untuk hanya pasangan terkontrol:
-
-```bash
-uv run --no-sync python -m rag_benchmark benchmark \
-  --config configs/experiments/its.yaml --stage all \
-  --techniques retro,piperag \
-  --output artifacts/benchmarks/its-retro-piperag
+uv run --no-sync python -m rag_benchmark benchmark   --config configs/experiments/its.yaml --techniques retro,piperag   --stage all --output artifacts/benchmarks/its-piperag-upstream
 ```
 
 ### Batas memori GPU 16 GB
 
-Run resmi memakai fase GPU yang tidak saling tumpang tindih:
+Hanya dua penyesuaian runtime yang aktif, keduanya tanpa mengubah hasil:
 
-1. service inference RETRO/PipeRAG di-unload;
-2. DiLLeMa menyelesaikan retrieval dan reranking;
-3. embedder/reranker dilepas dan cache CUDA dikosongkan;
-4. generator lokal dimuat dan menyelesaikan generasi;
-5. generator dilepas, kemudian RETRO/PipeRAG memakai checkpoint bersama;
-6. service inference di-unload lagi setelah evaluasi.
+- `PIPERAG_BOOTSTRAP_DEVICE=cpu` (patch P4): model PyTorch yang hanya membuat
+  state awal ONNX dimuat di CPU sehingga VRAM dipakai ONNX Runtime saja.
+- `paper_evaluation.max_eval_batch_size` → `PIPERAG_MAX_EVAL_BATCH_SIZE` (patch
+  P6): membatasi batch perplexity upstream (64 × 1.024 token). Perplexity
+  dihitung sebagai mean per token sehingga ukuran batch tidak mengubah angka.
 
-Default konservatif untuk RTX 5080 16 GB adalah `EMBED_BATCH_SIZE=8`,
-`RERANK_BATCH_SIZE=4`, dan
-`PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`. Ubah di `.env`, lalu pastikan
-variabel diekspor sebelum proses detach dibuat:
-
-```bash
-set -a; source .env; set +a
-```
-
-Inference RETRO membutuhkan model PyTorch untuk membuat cache awal, sedangkan
-token berikutnya diproses oleh ONNX Runtime. Agar dua salinan bobot tidak menetap
-di GPU yang sama, default Compose adalah:
-
-```dotenv
-RETRO_BOOTSTRAP_DEVICE=cpu
-RETRO_ORT_ARENA_EXTEND_STRATEGY=kNextPowerOfTwo
-RETRO_ORT_ARENA_SHRINK_INTERVAL=64
-```
-
-Pengaturan pertama menyimpan model bootstrap PyTorch di RAM CPU dan membiarkan
-ONNX Runtime menjadi satu-satunya pemilik bobot di GPU. Arena geometrik memberi
-ruang yang dapat dipakai ulang saat KV cache bertambah sedikit demi sedikit;
-shrink terjadwal mengembalikan region pertumbuhan yang sudah tidak digunakan
-setiap 64 token. Kombinasi ini menghindari akumulasi region berbeda untuk hampir
-seribu bentuk KV cache pada window 1.024 token. Nilai `0` menonaktifkan shrink.
-Setelah mengubah pengaturan atau kode inference, recreate image:
-
-```bash
-docker compose build inference
-docker compose up -d --force-recreate inference
-```
-
-Jangan mengubah `RETRO_BOOTSTRAP_DEVICE` kembali ke `cuda` pada GPU 16 GB kecuali
-hasil `nvidia-smi` menunjukkan ruang cukup untuk model PyTorch, dua session ONNX,
-dan KV cache sekaligus. Bootstrap CPU dapat menambah sedikit latency awal; nilainya
-berlaku sama bagi RETRO dan PipeRAG sehingga pasangan evaluasinya tetap terkontrol.
-
-Runtime vendor juga memakai jalur cached-attention bounded-memory. Jalur upstream
-awalnya membangun positional bias dan causal mask penuh `L x L` pada setiap token,
-meskipun cached decoder hanya memakai baris terakhir. Runtime lokal menghitung baris
-`1 x L` tersebut secara langsung dengan nilai yang sama. Jika log lama menunjukkan
-OOM pada node `positional_bias/Transpose`, rebuild image inference. Hash runtime akan
-membuat artifact ONNX lama diekspor ulang otomatis; jangan menyalin kembali manifest
-ONNX dari image/run sebelumnya.
-
-Jika decoder masih gagal, error baru mencantumkan `seq_len`, strategi arena,
-interval shrink, dan `cuda_memory.free_mb`. Periksa nilai tersebut di log service
-inference; nilai mendekati nol membuktikan capacity exhaustion, sedangkan kegagalan
-pada sequence pendek dengan ruang besar mengarah ke masalah kernel/shape.
-
-Satu lock `artifacts/.benchmark-gpu.lock` mencegah dua benchmark dari direktori
-output berbeda memakai GPU secara bersamaan. Lock dilepas otomatis ketika proses
-selesai atau mati. Ini tidak dapat menghentikan proses lama yang dijalankan
-sebelum mekanisme lock tersedia; identifikasi proses tersebut dengan
-`nvidia-smi` dan `ps -fp <PID>` sebelum menghentikannya.
+Patch P3 (bias posisi O(L)) mencegah OOM pada decoding cached sampai 1.024
+token; identik secara matematis dengan upstream.
 
 ### Menjalankan benchmark secara detach
 
-Load `.env` ke environment shell terlebih dahulu karena proses background mewarisi
-environment saat command dijalankan. Setelah itu tambahkan `--detach` (atau `-d`):
+`benchmark -d/--detach` tetap tersedia dan menulis `benchmark.log` serta
+`benchmark.pid` di direktori output. Log setiap perintah upstream juga ditulis ke
+`artifacts/piperag/<dataset>/logs/`.
 
-```bash
-set -a; source .env; set +a
+## 4. Acceptance full-run
 
-uv run --no-sync python -m rag_benchmark benchmark \
-  --config configs/experiments/its.yaml --stage all \
-  --output artifacts/benchmarks/its --detach
-```
-
-Command langsung kembali dengan PID serta path log. Pantau proses dan output dengan:
-
-```bash
-cat artifacts/benchmarks/its/benchmark.pid
-ps -fp "$(cat artifacts/benchmarks/its/benchmark.pid)"
-tail -f artifacts/benchmarks/its/benchmark.log
-```
-
-Untuk menghentikan run secara normal, kirim `SIGTERM` ke PID yang tercatat:
-
-```bash
-kill -TERM "$(cat artifacts/benchmarks/its/benchmark.pid)"
-```
-
-Satu direktori output hanya boleh memiliki satu proses detach aktif. Gunakan direktori
-output lain untuk run paralel; PID yang sudah tidak aktif akan digantikan pada run baru.
-
-### Memulihkan permission index dari versi lama
-
-Jika index pernah dibuat oleh container sebelum host menyiapkan direktori manifest,
-direktori `artifacts/indexes/retro` dapat dimiliki `root` dan menghasilkan
-`PermissionError` saat menulis `index-manifest.json`. Pulihkan ownership—jangan gunakan
-`chmod 777`:
-
-```bash
-sudo chown -R "$(id -u):$(id -g)" artifacts/indexes/retro
-chmod -R u+rwX artifacts/indexes/retro
-```
-
-Index FAISS yang sudah selesai tidak perlu dihapus. Jalankan kembali command benchmark;
-service retrieval akan memakai cache index di disk lalu host menulis manifest yang tadi
-gagal. Versi runner saat ini membuat direktori manifest sebagai user host sebelum build
-index dimulai, sehingga ownership conflict ini tidak terulang pada direktori baru.
-
-## 3. Acceptance full-run
-
-- `docker compose ps` menunjukkan dua service sehat; hanya inference memakai GPU.
-- Jumlah record prediksi sama dengan jumlah QA terjadwal dan error rate nol.
-- Dua run dengan seed/config sama menghasilkan prediksi identik.
-- RETRO fresh dan PipeRAG tanpa staleness cocok token/NLL dalam toleransi.
-- `paper/pareto.{json,csv,png}` tersedia dan manifest mencatat seluruh hash.
+- `doctor` berstatus `ok` dan `vendor.mismatched` kosong.
+- `index-manifest.json` berisi semua koleksi; peringatan `index_warnings`
+  (korpus kecil untuk IVF/PQ) dicatat di manifest.
+- `retro/metrics.json` dan `piperag/metrics.json` berisi
+  `upstream_na_quality` (F1/recall/precision upstream) selain metrik benchmark.
+- `paper/pareto.csv` berisi baris `retro` dan `piperag`.
 
 Checkpoint upstream dominan Inggris dan tidak di-fine-tune pada ITS/UniQA;
 kualitas Indonesia/Italia yang rendah harus dicatat sebagai keterbatasan model.
+
+
+
+
+# NEWEST
+
+
+sudo apt-get update
+sudo apt-get install -y build-essential python3-dev
+
+bash -lc '
+set -euo pipefail
+set -a
+source .env
+export CC="$(command -v gcc)"
+set +a
+for technique in dillema bge_m3 self_rag rank_zephyr; do
+  .venv/bin/python -m rag_benchmark benchmark \
+    --config configs/experiments/rankify-pipe-retro-90-its.yaml \
+    --techniques "$technique" --stage all \
+    --output "artifacts/benchmarks/pipe-retro-90-its-${technique}"
+done
+'

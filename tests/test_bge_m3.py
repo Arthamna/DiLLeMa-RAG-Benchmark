@@ -355,7 +355,7 @@ def spec_and_bundle(tmp_path):
         dataset="its", source=tmp_path, index_root=tmp_path / "indexes",
         candidates=40, top_k=10, evaluation_split="test",
         generator=GenerationSpec("huggingface", "local/generator", 0, 128),
-        retro=None, piperag=None, services=None, paper=PaperEvaluationConfig(),
+        retro=None, piperag=None, paper=PaperEvaluationConfig(),
         bge_m3=config(revision="resolved-commit"), techniques=("bge_m3",),
     )
     return spec, DatasetBundle(documents, questions)

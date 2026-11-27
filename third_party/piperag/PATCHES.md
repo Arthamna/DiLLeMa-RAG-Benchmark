@@ -1,0 +1,39 @@
+# Vendored PipeRAG: registered patches
+
+Source: `amazon-science/piperag` at commit `b6eb158` (Apache-2.0). Every file in this
+directory is a byte copy of upstream except the ones listed here. Each file is listed
+in `PROVENANCE.json` with its upstream and vendored SHA-256. `tests/test_retro.py`
+fails if any file differs from that manifest. The full diff against upstream is in
+`PATCHES.diff`, and every patched line is tagged `[DiLLeMa Pn]`.
+
+The scripts still run the way upstream runs them. `$WORKSPACE` points at the
+directory that contains `src/`, `qa/`, `inference/` and `data/`, and every script
+runs from its own folder (`sys.path.append('../src')` and similar). No upstream
+import was changed.
+
+| ID | File | Change | Why | Changes results? |
+|---|---|---|---|---|
+| P1 | `qa/generate_answer_using_faiss.py` | Adds `--input-file`. The default is still upstream's `NQ-open.efficientqa.test.1.1.jsonl`. `answer_and_def_correct_predictions` is optional and defaults to `[]`. Questions longer than the room left in the 64-token chunk keep only their last tokens (upstream would hit a negative padding length and crash). | Lets the script run on ITS/UniQA questions. Reference answers are kept out of the worker input and joined back in the main evaluator. | Not for questions that fit (prompt, decoding and retrieval are unchanged). Over-long questions are truncated instead of crashing. |
+| P2 | `qa/faiss_retrieval.py` | **New file (reconstruction).** Upstream imports `FaissRetriever` from this module but never committed it. It is built only from `faiss_server.FaissRetrievalService` (index/spec loading, `set_nprobe`, `Retrieve` token assembly and stale trimming) and `retrieval.RetrieverWithCache` / `IndexServiceRetriever` (cache, query decoding). | Without it, `qa/` cannot run at all. | Not exactly known. It matches `faiss_server` byte for byte on neighbour tokens (tested), but the lost original cannot be checked. |
+| P3 | `src/modeling_retro_inference.py` | In cached decoding, computes the single last row of the relative position bias (`query_offset`) and uses a `1×L` zero causal mask, instead of building the full `L×L` bias and mask and slicing them. | The `L×L` tensors at 1024 tokens run out of memory on a 16 GB GPU. | No. The result is mathematically identical (tested). |
+| P4 | `inference/inference_client.py` | `PIPERAG_BOOTSTRAP_DEVICE` overrides the device used to load the PyTorch model that seeds the ONNX states. Unset keeps upstream behaviour (`cuda` if available). | Stops a second fp32 copy of the model from taking VRAM next to the ONNX sessions on small GPUs. | No. It only affects initial states, computed the same way on CPU. |
+| P5a | `src/generate_retro_onnx.py` | Passes `dynamo=False` to both `torch.onnx.export` calls. | `torch>=2.9` switched the default exporter to dynamo. The RTX 50 series needs `torch 2.13`, so this keeps upstream's TorchScript exporter. | No. |
+| P6 | `src/evaluation_perplexity_all.py` | `PIPERAG_MAX_EVAL_BATCH_SIZE` caps upstream's batch size when set. Unset keeps the upstream values. | Batches of 64 × 1024 tokens do not fit on small GPUs. | No. Perplexity is a token-level `MeanMetric`, so batch size does not change it. |
+
+Library-version deviations (environment only, no code change) are listed in
+`docker/Dockerfile.piperag`: `torch 2.13+cu132` (needed for `sm_120`),
+`onnxruntime-gpu 1.27` (CUDA 13), and `pytorch-lightning 1.9.5` (1.7.x does not
+support torch 2.x). `transformers==4.21.0` stays pinned as in upstream, so
+`transformers.generation_utils.GenerationMixin` imports unchanged.
+
+## Upstream quirks kept as they are
+
+- `evaluation_suite.TestConfig.eval` runs `.replace('-', '_')` on the perf-model
+  paths. `$WORKSPACE` and its pickles must therefore not contain `-` (the image
+  uses `/workspace`).
+- `qa/generate_answer_using_faiss.py` uses `min_length = max_length`, which is
+  the **total** length including the 64-token prompt. EOS is suppressed until
+  then, and `no_repeat_ngram_size=3`.
+- PipeRAG in `qa/` (`--use-stale 1`) only emulates staleness through
+  `staleness_offset=64` on the neighbour tokens. Real asynchronous retrieval
+  exists only in `inference/inference_client.py`.

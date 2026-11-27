@@ -94,7 +94,7 @@ def build_parser() -> argparse.ArgumentParser:
     benchmark.add_argument("--output", type=Path, required=True)
     benchmark.add_argument("--techniques", help="Comma-separated subset of dillema,bge_m3,self_rag,rank_zephyr,retro,piperag")
     benchmark.add_argument("-d", "--detach", action="store_true")
-    doctor = subparsers.add_parser("doctor", help="Validate services, assets, protocol, index and GPU")
+    doctor = subparsers.add_parser("doctor", help="Validate the upstream PipeRAG container, assets, vendored files and indexes")
     doctor.add_argument("--config", type=Path, required=True)
     return parser
 

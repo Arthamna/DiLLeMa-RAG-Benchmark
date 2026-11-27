@@ -1,43 +1,16 @@
 services:
-  retrieval:
+  # Upstream PipeRAG scripts (src → qa → inference) in their original $WORKSPACE layout.
+  # The benchmark CLI starts short-lived containers with `docker compose run --rm piperag ...`.
+  piperag:
     build:
       context: .
-      dockerfile: docker/Dockerfile.retrieval
-    ports: ["50051:50051"]
-    volumes:
-      - ${RETRO_INDEX_DIR:-./artifacts/indexes}:/data/indexes
-      - ${HF_CACHE_DIR:-./artifacts/huggingface}:/root/.cache/huggingface
-    healthcheck:
-      test: ["CMD", "python", "-m", "rag_benchmark.techniques.retro.healthcheck", "retrieval", "127.0.0.1:50051"]
-      interval: 10s
-      timeout: 5s
-      retries: 12
-  inference:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.inference
-    ports: ["50052:50052"]
+      dockerfile: docker/Dockerfile.piperag
+    image: dillema-piperag:b6eb158
     gpus: all
+    profiles: ["piperag"]
     environment:
-      RETRO_REQUIRE_CUDA: "1"
-      RETRO_ONNX_ENCODER_ATOL: "${RETRO_ONNX_ENCODER_ATOL:-0.002}"
-      RETRO_ONNX_DECODER_ATOL: "${RETRO_ONNX_DECODER_ATOL:-0.002}"
-      # Keep the PyTorch bootstrap copy off GPU; ONNX Runtime owns CUDA inference.
-      RETRO_BOOTSTRAP_DEVICE: "${RETRO_BOOTSTRAP_DEVICE:-cpu}"
-      RETRO_ORT_ARENA_EXTEND_STRATEGY: "${RETRO_ORT_ARENA_EXTEND_STRATEGY:-kNextPowerOfTwo}"
-      RETRO_ORT_ARENA_SHRINK_INTERVAL: "${RETRO_ORT_ARENA_SHRINK_INTERVAL:-64}"
       PYTORCH_CUDA_ALLOC_CONF: "${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
-      # Compose DNS for inference-to-retrieval calls; host clients keep using 127.0.0.1.
-      RETRO_RETRIEVAL_ENDPOINT: retrieval:50051
+    # Model/data/ONNX/performance/plots bind mounts are added per run by the benchmark CLI
+    # from retro.model_dir and retro.data_dir (see techniques/retro/workspace.py).
     volumes:
-      - ${RETRO_MODEL_DIR:-./models}:/models:ro
-      - ${RETRO_ONNX_DIR:-./artifacts/onnx}:/onnx
       - ${HF_CACHE_DIR:-./artifacts/huggingface}:/root/.cache/huggingface
-    depends_on:
-      retrieval:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "/opt/venv/bin/python", "-m", "rag_benchmark.techniques.retro.healthcheck", "inference", "127.0.0.1:50052"]
-      interval: 10s
-      timeout: 5s
-      retries: 12

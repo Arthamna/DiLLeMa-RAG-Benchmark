@@ -23,11 +23,10 @@ from .techniques.dillema.config import PipelineConfig
 from .techniques.dillema.runner import run_evaluate as evaluate_dillema
 from .techniques.dillema.runner import run_index as index_dillema
 from .techniques.piperag.config import PipeRagConfig
-from .techniques.retro.config import PaperEvaluationConfig, RetroConfig, ServiceConfig
+from .techniques.retro.config import PaperEvaluationConfig, RetroConfig
 from .techniques.retro.runner import run_evaluate as evaluate_retro
 from .techniques.retro.runner import run_index as index_retro
 from .techniques.retro.runner import run_paper_evaluation
-from .techniques.retro.client import InferenceServiceClient
 from .techniques.bge_m3.config import BgeM3Config
 from .techniques.self_rag.config import SelfRagConfig
 from .techniques.rank_zephyr.config import RankZephyrConfig
@@ -68,7 +67,6 @@ class ExperimentSpec:
     generator: GenerationSpec | None
     retro: RetroConfig | None
     piperag: PipeRagConfig | None
-    services: ServiceConfig | None
     paper: PaperEvaluationConfig
     techniques: tuple[str, ...] = DEFAULT_TECHNIQUES
     top_k: int = 10
@@ -99,7 +97,6 @@ class ExperimentSpec:
                      if SHARED_GENERATOR_GROUPS & set(selected) else None)
         retro = RetroConfig.from_dict(raw.get("retro") or {}, base) if remote_selected else None
         piperag = PipeRagConfig.from_dict(raw.get("piperag") or {}) if "piperag" in selected else None
-        services = ServiceConfig.from_dict(raw.get("services") or {}) if remote_selected else None
         evaluation = raw.get("evaluation") or {}
         retrieval = raw.get("retrieval") or {}
         return cls(
@@ -111,7 +108,6 @@ class ExperimentSpec:
             generator=generator,
             retro=retro,
             piperag=piperag,
-            services=services,
             paper=PaperEvaluationConfig.from_dict((raw.get("paper_evaluation") or {}) if remote_selected else {}),
             techniques=selected,
             top_k=int(retrieval.get("top_k", 10)),
@@ -136,8 +132,8 @@ class ExperimentSpec:
                 model = Path(self.generator.model).expanduser()
                 if not model.is_absolute() or not (model / "config.json").is_file():
                     raise FileNotFoundError(f"Hugging Face snapshot config not found: {model / 'config.json'}")
-        if {"retro", "piperag"} & set(self.techniques) and (self.retro is None or self.services is None):
-            raise ValueError("RETRO/PipeRAG require retro and services configuration")
+        if {"retro", "piperag"} & set(self.techniques) and self.retro is None:
+            raise ValueError("RETRO/PipeRAG require retro configuration")
         if "piperag" in self.techniques and self.piperag is None:
             raise ValueError("PipeRAG requires piperag configuration")
         return self
@@ -149,7 +145,6 @@ class ExperimentSpec:
             "generator": self.generator.public_dict() if self.generator else None,
             "retro": self.retro.public_dict() if self.retro else None,
             "piperag": self.piperag.public_dict() if self.piperag else None,
-            "services": asdict(self.services) if self.services else None,
             "paper_evaluation": asdict(self.paper), "techniques": list(self.techniques),
         }
         if {"bge_m3", "rank_zephyr"} & set(self.techniques):
@@ -220,19 +215,6 @@ def _gpu_lease(root: Path, output: Path):
             handle.close()
 
 
-def _unload_remote_inference(spec: ExperimentSpec) -> None:
-    if spec.services is None:
-        return
-    client = InferenceServiceClient(spec.services)
-    try:
-        client.unload()
-        LOGGER.info("RETRO/PipeRAG inference GPU state unloaded.")
-    except Exception as exc:
-        LOGGER.warning("Could not unload inference service before the next GPU phase: %s", exc)
-    finally:
-        client.close()
-
-
 def _leaderboard_rows(reports: dict[str, dict]) -> list[dict[str, Any]]:
     rows = []
     for technique, report in reports.items():
@@ -279,8 +261,6 @@ def _run_benchmark_locked(spec: ExperimentSpec, stage: str, output: Path) -> dic
     corpus_fingerprint = _corpus_fingerprint(bundle.documents)
     output.mkdir(parents=True, exist_ok=True)
     result: dict[str, Any] = {"stage": stage, "techniques": list(spec.techniques), "index": None, "reports": None}
-    if (SHARED_GENERATOR_GROUPS | {"self_rag"}) & selected and remote:
-        _unload_remote_inference(spec)
     if stage in {"index", "all"}:
         result["index"] = {}
         if "dillema" in selected:
@@ -316,11 +296,10 @@ def _run_benchmark_locked(spec: ExperimentSpec, stage: str, output: Path) -> dic
                 finally:
                     release_cuda_memory(f"{name} evaluation phase")
         if remote:
-            try:
-                reports.update(evaluate_retro(spec, bundle, output, remote))
-                result["paper"] = run_paper_evaluation(spec, bundle, output, remote)
-            finally:
-                _unload_remote_inference(spec)
+            # Upstream PipeRAG scripts run as short-lived container processes, so no
+            # GPU state stays resident between phases.
+            reports.update(evaluate_retro(spec, bundle, output, remote))
+            result["paper"] = run_paper_evaluation(spec, bundle, output, remote)
         _write_leaderboard(output, reports)
         result["reports"] = reports
     manifest = {

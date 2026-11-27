@@ -1,188 +1,211 @@
+"""Host-side checks for the vendored upstream PipeRAG and its thin benchmark adapter.
+
+No GPU, Docker, FAISS or upstream library pins are required: upstream modules
+that are imported here get stubbed dependencies, and runner commands are
+captured instead of executed.
+"""
+
 from __future__ import annotations
 
-import threading
-import time
+import hashlib
+import importlib
+import importlib.util
+import json
+import re
+import sys
+import types
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
-import rag_benchmark.techniques.retro.onnx_runtime as onnx_runtime_module
 
-from rag_benchmark.shared.records import DocumentRecord
 from rag_benchmark.shared.comparison import run_compare_techniques
+from rag_benchmark.shared.datasets import DatasetBundle
 from rag_benchmark.shared.metrics import write_jsonl
+from rag_benchmark.shared.records import DocumentRecord, QARecord
 from rag_benchmark.techniques.piperag.config import PipeRagConfig
-from rag_benchmark.techniques.piperag.performance import PerformanceProfile
-from rag_benchmark.techniques.piperag.schedule import StaleAsyncSchedule
-from rag_benchmark.techniques.retro.client import InferenceServiceClient, JsonGrpcClient, ServiceError
-from rag_benchmark.techniques.retro.config import PaperEvaluationConfig, RetroConfig, ServiceConfig
-from rag_benchmark.techniques.retro.indexing import choose_nlist, clamp_nprobe, deterministic_holdout
-from rag_benchmark.techniques.retro.onnx_runtime import (
-    OnnxRetroRuntime,
-    clone_past_key_values,
-    cuda_provider_options,
-    parity_report,
-    service_retrieval_endpoint,
-    uses_stale_schedule,
+from rag_benchmark.techniques.retro import runner
+from rag_benchmark.techniques.retro.config import PaperEvaluationConfig, RetroConfig, auto_index_type, index_warnings
+from rag_benchmark.techniques.retro.indexing import (
+    deterministic_holdout, max_chunks_bound, write_eval_spec, write_index_spec,
 )
-from rag_benchmark.techniques.retro.prompt import build_qa_prompt_ids, extract_answer
-from rag_benchmark.techniques.retro.retrieval_service import RetrievalService
-from rag_benchmark.techniques.retro.grpc_service import create_json_server
-from rag_benchmark.techniques.retro.runner import run_index
+from rag_benchmark.techniques.retro.workspace import VENDOR_ROOT, Workspace
+
+ROOT = Path(__file__).resolve().parents[1]
+REGISTERED = {
+    "qa/generate_answer_using_faiss.py": ["P1"],
+    "qa/faiss_retrieval.py": ["P2"],
+    "src/modeling_retro_inference.py": ["P3"],
+    "inference/inference_client.py": ["P4"],
+    "src/generate_retro_onnx.py": ["P5a"],
+    "src/evaluation_perplexity_all.py": ["P6"],
+}
 
 
-class Tokenizer:
-    pad_token_id = 0
-
-    def encode(self, text, add_special_tokens=False):
-        del add_special_tokens
-        return [ord(char) % 251 + 1 for char in text]
-
-    def decode(self, values, skip_special_tokens=True):
-        del skip_special_tokens
-        return " ".join(str(value) for value in values if value)
+def _document(identifier: str, language: str, text: str | None = None) -> DocumentRecord:
+    return DocumentRecord(identifier, "x", language, identifier, text or f"text {identifier}", f"{identifier}.txt")
 
 
-def _document(identifier: str, language: str) -> DocumentRecord:
-    return DocumentRecord(identifier, "x", language, identifier, f"text {identifier}", f"{identifier}.txt")
+# --------------------------------------------------------------------------- vendor boundary
+
+def test_vendored_tree_matches_provenance_and_only_registered_files_differ_from_upstream():
+    manifest = json.loads((VENDOR_ROOT / "PROVENANCE.json").read_text(encoding="utf-8"))
+    assert manifest["commit"] == "b6eb158"
+    assert runner.verify_vendor()["mismatched"] == []
+    changed = {rel: value["patches"] for rel, value in manifest["files"].items()
+               if value["upstream_sha256"] != value["vendored_sha256"]}
+    assert changed == REGISTERED
+    on_disk = {p.relative_to(VENDOR_ROOT).as_posix() for p in VENDOR_ROOT.rglob("*")
+               if p.is_file() and "__pycache__" not in p.parts}
+    untracked = on_disk - set(manifest["files"]) - {"PROVENANCE.json", "PATCHES.md", "PATCHES.diff", "UPSTREAM_COMMIT"}
+    assert untracked == set()
 
 
-def test_prompt_is_truncated_and_left_padded_to_exactly_64_tokens():
-    tokenizer = Tokenizer()
-    ids = build_qa_prompt_ids(tokenizer, "q" * 200, 64)
-    assert len(ids) == 64
-    assert ids[-len(tokenizer.encode("\nAnswer: ")):] == tokenizer.encode("\nAnswer: ")
-    short = build_qa_prompt_ids(tokenizer, "short", 64)
-    assert len(short) == 64 and short[0] == 0
-    assert extract_answer("Question: x\nAnswer: result") == "result"
+def test_every_registered_patch_is_tagged_in_source_and_documented():
+    patches_md = (VENDOR_ROOT / "PATCHES.md").read_text(encoding="utf-8")
+    for rel, ids in REGISTERED.items():
+        source = (VENDOR_ROOT / rel).read_text(encoding="utf-8")
+        for patch_id in ids:
+            assert f"[DiLLeMa {patch_id}]" in source, (rel, patch_id)
+            assert f"| {patch_id} |" in patches_md
 
 
-def test_inference_uses_compose_internal_retrieval_endpoint(monkeypatch):
-    request = {"retrieval_endpoint": "127.0.0.1:50051"}
-    assert service_retrieval_endpoint(request) == "127.0.0.1:50051"
-    monkeypatch.setenv("RETRO_RETRIEVAL_ENDPOINT", "retrieval:50051")
-    assert service_retrieval_endpoint(request) == "retrieval:50051"
+def test_upstream_decoding_and_prompt_are_untouched_in_qa_script():
+    source = (VENDOR_ROOT / "qa" / "generate_answer_using_faiss.py").read_text(encoding="utf-8")
+    for fragment in ('"Question: "', '"\\n Answer: "', "no_repeat_ngram_size=3,", "min_length=args.min_len,",
+                     "max_length=args.max_len,", "do_sample=False,", "staleness_offset = 64"):
+        assert fragment in source
 
 
-def test_parity_check_isolates_mutable_past_key_values():
-    original = [np.ones((1, 2), dtype=np.float32)]
-    isolated = clone_past_key_values(original)
-    isolated[0][0, 0] = 99
-    isolated[0] = np.zeros((1, 3), dtype=np.float32)
-    assert original[0].shape == (1, 2)
-    assert original[0][0, 0] == 1
+# --------------------------------------------------------------------------- P2 reconstruction
 
-
-def test_repeated_configure_reuses_loaded_model_and_onnx_sessions(tmp_path, monkeypatch):
-    checkpoint = tmp_path / "model.ckpt"
-    model_config = tmp_path / "retro.json"
-    checkpoint.write_bytes(b"checkpoint")
-    model_config.write_text("{}", encoding="utf-8")
-    runtime = OnnxRetroRuntime()
-    calls = {"model": 0, "onnx": 0, "model_devices": []}
-
-    monkeypatch.setenv("RETRO_REQUIRE_CUDA", "0")
-    monkeypatch.setattr(runtime, "environment", lambda: {"cuda": False, "onnx_providers": ["CPUExecutionProvider"]})
-    monkeypatch.setattr(
-        "rag_benchmark.techniques.retro.onnx_runtime._model_fingerprint", lambda *_: "same-model",
-    )
-
-    class Model:
-        def to(self, device):
-            calls["model_devices"].append(device)
-            return self
-
-    def load_model(*_):
-        calls["model"] += 1
-        runtime.model = Model()
-
-    def load_onnx(*_):
-        calls["onnx"] += 1
-        runtime.encoder_session = object()
-        runtime.decoder_session = object()
-
-    class RetrievalClient:
-        def __init__(self, _config):
-            pass
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(runtime, "_load_torch_model", load_model)
-    monkeypatch.setattr(runtime, "_ensure_onnx", lambda *_: {"cache": "used"})
-    monkeypatch.setattr(runtime, "_load_onnx", load_onnx)
-    monkeypatch.setattr("rag_benchmark.techniques.retro.onnx_runtime.RetrievalServiceClient", RetrievalClient)
-    request = {
-        "checkpoint": str(checkpoint), "model_config": str(model_config),
-        "onnx_encoder": str(tmp_path / "encoder.onnx"),
-        "onnx_decoder": str(tmp_path / "decoder.onnx"),
-        "retrieval_endpoint": "retrieval:50051", "tokenizer": "t5-base", "retro": {},
+def _import_faiss_retrieval(monkeypatch):
+    torch = pytest.importorskip("torch")
+    del torch
+    monkeypatch.syspath_prepend(str(VENDOR_ROOT / "inference"))
+    monkeypatch.syspath_prepend(str(VENDOR_ROOT / "src"))
+    monkeypatch.syspath_prepend(str(VENDOR_ROOT / "qa"))
+    stubs = {
+        "faiss": types.ModuleType("faiss"),
+        "sentence_transformers": types.ModuleType("sentence_transformers"),
+        "retrieval": types.ModuleType("retrieval"),
+        "data": types.ModuleType("data"),
+        "data.tokenize_and_chunk": types.ModuleType("data.tokenize_and_chunk"),
     }
+    stubs["sentence_transformers"].SentenceTransformer = object
 
-    first = runtime.configure(request)
-    second = runtime.configure(request)
+    class RetrieverWithCache:
+        def __init__(self, num_neighbours, neighbour_len):
+            self.num_neighbours, self.neighbour_len = num_neighbours, neighbour_len
 
-    assert first["model_reused"] is False
-    assert second["model_reused"] is True
-    assert calls == {"model": 1, "onnx": 1, "model_devices": ["cpu"]}
-    assert first["bootstrap_device"] == second["bootstrap_device"] == "cpu"
-
-
-def test_cuda_provider_uses_geometric_arena_growth_by_default(monkeypatch):
-    monkeypatch.delenv("RETRO_ORT_ARENA_EXTEND_STRATEGY", raising=False)
-    assert cuda_provider_options() == {"arena_extend_strategy": "kNextPowerOfTwo"}
-    monkeypatch.setenv("RETRO_ORT_ARENA_EXTEND_STRATEGY", "invalid")
-    with pytest.raises(ValueError, match="kSameAsRequested or kNextPowerOfTwo"):
-        cuda_provider_options()
+    stubs["retrieval"].RetrieverWithCache = RetrieverWithCache
+    stubs["data.tokenize_and_chunk"].get_tokenizer = lambda: None
+    for name, module in stubs.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    for name in ("faiss_retrieval", "dataset_retro", "performance_model"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    return importlib.import_module("faiss_retrieval"), importlib.import_module("dataset_retro")
 
 
-def test_cuda_arena_shrinkage_is_periodic_and_includes_final_step():
-    selected = [
-        step for step in range(130)
-        if onnx_runtime_module.should_shrink_arena(step, 130, 64)
-    ]
-    assert selected == [63, 127, 129]
-    assert not onnx_runtime_module.should_shrink_arena(0, 130, 0)
+@pytest.mark.parametrize("offset", [0, 8, 32, 64])
+def test_reconstructed_faiss_retriever_matches_faiss_server_token_assembly(tmp_path, monkeypatch, offset):
+    faiss_retrieval, dataset_retro = _import_faiss_retrieval(monkeypatch)
+    # Two sequences: seq 0 has 3 chunks, seq 1 has 2 chunks.
+    chunks = np.arange(5 * 64, dtype=np.uint16).reshape(5, 64) + 1
+    np.save(tmp_path / "chunks.npy", chunks)
+    np.save(tmp_path / "seq2chunk.npy", np.array([0, 3], dtype=np.int64))
+    np.save(tmp_path / "chunk2seq.npy", np.array([0, 0, 0, 1, 1], dtype=np.int32))
+    dataset = dataset_retro.ShardedChunkedSequenceDataset([dataset_retro.ChunkedSequenceDataset(
+        tmp_path / "chunks.npy", tmp_path / "seq2chunk.npy", tmp_path / "chunk2seq.npy")])
+    retriever = faiss_retrieval.FaissRetriever.__new__(faiss_retrieval.FaissRetriever)
+    retriever.chunk_size, retriever.pad_token_idx, retriever.num_neighbours = 64, 0, 2
+    retriever.num_continuation_chunks, retriever.staleness_offset = 1, offset
+    retriever.retrieval_dataset = dataset
+
+    actual = retriever.neighbour_tokens_from_ids([1, 3])
+
+    def faiss_server_expected(chunk_index):
+        # Independent re-statement of faiss_server.FaissRetrievalService.Retrieve.
+        seq = [0, 0, 0, 1, 1]
+        end = chunk_index + 1
+        while end - chunk_index - 1 < 2 and end < 5 and seq[end] == seq[chunk_index]:
+            end += 1
+        tokens = chunks[chunk_index:end].reshape(-1).astype(np.int64)
+        tokens = np.pad(tokens, (0, 192 - len(tokens)))
+        return tokens[64:] if offset == 64 else tokens[offset: -(64 - offset)]
+
+    assert actual.shape == (2, 128)
+    np.testing.assert_array_equal(actual[0], faiss_server_expected(1))
+    np.testing.assert_array_equal(actual[1], faiss_server_expected(3))
 
 
-def test_decoder_applies_arena_shrink_run_options_only_at_selected_steps():
-    runtime = OnnxRetroRuntime()
-    marker = object()
-    calls = []
+def test_reconstructed_trim_expression_is_textually_faiss_servers():
+    def trim_lines(rel):
+        source = (VENDOR_ROOT / rel).read_text(encoding="utf-8")
+        lines = [re.sub(r"\s+", "", line.replace("self.staleness_offset", "staleness_offset"))
+                 for line in source.splitlines() if "retrieved_tokens_part = retrieved_tokens_part[" in line]
+        return [line.split("#")[0] for line in lines]
 
-    class Session:
-        @staticmethod
-        def run(_outputs, _inputs, run_options):
-            calls.append(run_options)
-            return ["logits", "past", "ca-hidden", "ca-mask"]
-
-    runtime.decoder_session = Session()
-    runtime._decoder_shrink_run_options = marker
-    input_ids = np.zeros((1, 64), dtype=np.int64)
-    args = (input_ids, "neighbours", "mask", ["past"], "ca")
-
-    runtime._decode_step(*args, shrink_arena=False)
-    runtime._decode_step(*args, shrink_arena=True)
-
-    assert calls == [None, marker]
+    assert trim_lines("qa/faiss_retrieval.py") == trim_lines("inference/faiss_server.py")
 
 
-def test_vendored_cached_attention_avoids_quadratic_bias_and_mask():
-    source = (
-        Path(__file__).resolve().parents[1]
-        / "src/rag_benchmark/_vendor/piperag/modeling_retro_inference.py"
-    ).read_text(encoding="utf-8")
+# --------------------------------------------------------------------------- P3 equivalence
 
-    assert "query_offset=attention_scores.size(-1) - 1" in source
-    assert "torch.zeros((1, 1, 1, length)" in source
+def test_cached_relative_bias_row_equals_upstream_full_matrix_slice(monkeypatch):
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers")
+    del transformers
+    if importlib.util.find_spec("einops") is None:  # only used by attention classes not exercised here
+        einops = types.ModuleType("einops")
+        einops.rearrange = None
+        monkeypatch.setitem(sys.modules, "einops", einops)
+    generation_utils = types.ModuleType("transformers.generation_utils")
+    generation_utils.GenerationMixin = object
+    retrieval = types.ModuleType("retrieval")
+    retrieval.Retriever = retrieval.DummyRetriever = object
+    monkeypatch.setitem(sys.modules, "transformers.generation_utils", generation_utils)
+    monkeypatch.setitem(sys.modules, "retrieval", retrieval)
+    monkeypatch.syspath_prepend(str(VENDOR_ROOT / "src"))
+    monkeypatch.delitem(sys.modules, "modeling_retro_inference", raising=False)
+    module = importlib.import_module("modeling_retro_inference")
+    torch.manual_seed(0)
+    bias = module.RelativePositionBias(False, 1024, 12, True, 1024)
+    torch.nn.init.normal_(bias.relative_attention_bias.weight)
+    for klen in (1, 2, 65, 300, 1024):
+        upstream = bias.compute_bias(klen, klen)[:, -1:, :]
+        patched = bias.compute_bias(1, klen, query_offset=klen - 1)
+        torch.testing.assert_close(patched, upstream, rtol=0, atol=0)
 
 
-@pytest.mark.parametrize("chunks,expected", [(1, 1), (3, 1), (16, 4), (100, 8), (2_000_000, 1024)])
-def test_nlist_is_bounded_power_of_two_and_nprobe_clamped(chunks, expected):
-    assert choose_nlist(chunks) == expected
-    assert clamp_nprobe(0, expected) == 1
-    assert clamp_nprobe(9999, expected) == expected
+# --------------------------------------------------------------------------- config / indexing
+
+@pytest.mark.parametrize("chunks,expected", [
+    (1, "IVF1,PQ64x1"), (200, "IVF4,PQ64x7"), (256, "IVF4,PQ64"), (10_000, "IVF256,PQ64"),
+    (10**9, "IVF65536,PQ64"),
+])
+def test_auto_index_type_uses_upstream_ivf_pq_naming(chunks, expected):
+    assert auto_index_type(chunks) == expected
+
+
+def test_index_warnings_flag_small_corpora():
+    assert index_warnings(10_000, "IVF256,PQ64") == []
+    assert len(index_warnings(100, "IVF64,PQ64x6")) == 2
+
+
+def test_typed_configuration_defaults_and_validation(tmp_path):
+    retro = RetroConfig.from_dict({}, tmp_path)
+    assert retro.model_dir == (tmp_path / "../../models").resolve()
+    assert retro.total_length == 128
+    assert retro.public_dict()["num_neighbours"] == 2
+    assert PipeRagConfig.from_dict({}).cli_args() == []
+    paper = PaperEvaluationConfig.from_dict({})
+    assert paper.perplexity_modes == ("original", "stale", "stale_dynamic_nprobe")
+    with pytest.raises(ValueError, match="server_name"):
+        PaperEvaluationConfig.from_dict({"server_name": "p4d-24xlarge"})
+    with pytest.raises(ValueError, match="'-'"):
+        RetroConfig.from_dict({"index_type": "IVF-1"}, tmp_path)
+    assert retro.fingerprint() == RetroConfig.from_dict({"max_new_tokens": 9, "nprobe": 3}, tmp_path).fingerprint()
 
 
 def test_holdout_is_deterministic_per_language_and_never_leaks():
@@ -195,199 +218,140 @@ def test_holdout_is_deterministic_per_language_and_never_leaks():
     assert {item.language for item in holdout_a} == {"en", "it"}
 
 
-def test_run_index_creates_host_manifest_directory_before_service_build(tmp_path):
-    index_root = tmp_path / "indexes"
-    spec = SimpleNamespace(
-        dataset="its",
-        index_root=index_root,
-        services=SimpleNamespace(retrieval_index_root="/data/indexes"),
-        retro=SimpleNamespace(
-            tokenizer="t5-base",
-            retriever_model="sentence-transformers/all-MiniLM-L6-v2",
-            chunk_size=64,
-            fingerprint=lambda: "retro-fingerprint",
-        ),
-        paper=SimpleNamespace(enabled=False, holdout_fraction=.10, seed=42),
-    )
-    bundle = SimpleNamespace(documents=[_document("id-1", "id")])
-
-    class Client:
-        @staticmethod
-        def build_index(request):
-            assert (index_root / "retro" / "its").is_dir()
-            return {"index": {"chunks": len(request["documents"])}}
-
-    manifest = run_index(spec, bundle, Client())
-
-    assert manifest["collections"]["its"]["chunks"] == 1
-    assert (index_root / "retro" / "its" / "index-manifest.json").is_file()
+def test_specs_use_upstream_formats(tmp_path):
+    db, val = tmp_path / "paper_db", tmp_path / "paper_val"
+    db.mkdir(), val.mkdir()
+    assert json.loads(write_index_spec(db).read_text()) == [{
+        "chunks": "chunks.npy", "seq2chunk": "seq2chunk.npy", "chunk2seq": "chunk2seq.npy",
+        "embeddings": "embeddings.npy",
+    }]
+    spec = json.loads(write_eval_spec(val, db, eval_set="its_holdout", dbname="its_paper_db",
+                                      index_type="IVF4,PQ64").read_text())
+    assert spec["neighbours"] == {"faiss_index": "../paper_db/IVF4,PQ64_populated.index",
+                                  "index_spec": "../paper_db/index.spec.json"}
+    assert {"eval_set", "dbname", "index_type", "shards"} <= set(spec)
+    assert max_chunks_bound([_document("a", "id", "x" * 1000)]) >= 1001 // 64 + 1
 
 
-def test_paper_evaluation_uses_dataset_not_language_to_select_its_collection(monkeypatch):
-    runtime = OnnxRetroRuntime()
-    runtime.tokenizer = Tokenizer()
-    observed = {}
+# --------------------------------------------------------------------------- runner glue
 
-    def profile(request):
-        observed["profile_index"] = request["index_id"]
-        return {"decoder_latency_ms": [1.0]}
-
-    def score(index_id, tokens, settings):
-        observed["score_index"] = index_id
-        return {"nll": 1.0, "scored_tokens": len(tokens)}
-
-    monkeypatch.setattr(runtime, "profile_generation", profile)
-    monkeypatch.setattr(runtime, "score", score)
-    monkeypatch.setattr(runtime, "_run_tokens", lambda *_: {})
-    response = runtime.paper_evaluate({
-        "dataset": "its",
-        "indexes": {"its": "its-paper-index"},
-        "nlists": {"its": 1},
-        "documents": [{
-            "id": "declared-english", "dataset": "its", "language": "en", "text": "x" * 80,
-        }],
-        "variants": ["retro"],
-        "retro": {"nprobe": 1},
-        "paper": {
-            "intervals": [64], "nprobes": [1], "max_windows_per_language": 1,
-            "window_tokens": 128, "latency_warmups": 0, "latency_repetitions": 1,
-        },
-    })
-
-    assert response["rows"][0]["language"] == "en"
-    assert observed == {"profile_index": "its-paper-index", "score_index": "its-paper-index"}
+def _spec(tmp_path, executor="docker"):
+    retro = RetroConfig.from_dict({"model_dir": "models", "data_dir": "data", "executor": executor}, tmp_path)
+    return SimpleNamespace(dataset="its", retro=retro, piperag=PipeRagConfig(), paper=PaperEvaluationConfig(),
+                           evaluation_split="test")
 
 
-def test_paper_evaluation_reports_missing_index_mapping_before_lookup():
-    runtime = OnnxRetroRuntime()
-    runtime.tokenizer = Tokenizer()
-    with pytest.raises(ValueError, match=r"collection=uniqa_en.*indexes=\['uniqa_it'\]"):
-        runtime.paper_evaluate({
-            "dataset": "uniqa",
-            "indexes": {"uniqa_it": "it-index"},
-            "nlists": {"uniqa_it": 1},
-            "documents": [{
-                "id": "en-1", "dataset": "uniqa", "language": "en", "text": "x" * 80,
-            }],
-        })
+def test_docker_command_mounts_upstream_workspace_layout(tmp_path):
+    ws = runner.workspace(_spec(tmp_path))
+    command = ws.shell("cd qa && python x.py", env={"PIPERAG_BOOTSTRAP_DEVICE": "cpu"})
+    assert command[:5] == ["docker", "compose", "-f", str(ROOT / "docker-compose.yml"), "run"]
+    mounts = [command[i + 1] for i, item in enumerate(command) if item == "-v"]
+    assert f"{(tmp_path / 'models').resolve()}:/workspace/data/model:ro" in mounts
+    assert f"{(tmp_path / 'data').resolve()}:/workspace/data/datasets" in mounts
+    assert any(item.endswith(":/workspace/src/onnx_retro_encoder") for item in mounts)
+    assert "PIPERAG_BOOTSTRAP_DEVICE=cpu" in command
+    assert command[-4:-1] == ["piperag", "bash", "-c"]
+    assert command[-1].startswith("cd /workspace && ")
 
 
-def test_chunk_records_keep_source_and_continuation_boundaries():
-    class TinyTokenizer(Tokenizer):
-        def encode(self, text, add_special_tokens=True):
-            del add_special_tokens
-            return [int(value) for value in text.split()]
-
-    chunks, records = RetrievalService._chunk_documents([
-        {"id": "a", "text": "1 2 3 4 5", "source_path": "a.txt"},
-        {"id": "b", "text": "6 7", "source_path": "b.txt"},
-    ], TinyTokenizer(), 4)
-    assert chunks.tolist() == [[1, 2, 3, 4], [5, 0, 0, 0], [6, 7, 0, 0]]
-    assert [(row["source_id"], row["ordinal"]) for row in records] == [("a", 0), ("a", 1), ("b", 0)]
+def test_qa_command_uses_upstream_flags_and_keeps_workspace_variable(tmp_path):
+    spec = _spec(tmp_path)
+    ws = runner.workspace(spec)
+    index = {"path": "its/its/qa", "populated_index": "IVF4,PQ64_populated.index", "index_type": "IVF4,PQ64"}
+    script = runner.qa_command(spec, ws, "its", "piperag", Path(index["path"]), 3, index)[-1]
+    for fragment in ("cd qa && python generate_answer_using_faiss.py", "--use-stale 1", "--min_len 128",
+                     "--max_len 128", "--num-neighbours 2", "--num-continuation-chunks 1", "--nprobe 16",
+                     "--target-total-lines 3", '"$WORKSPACE"/data/model/model.ckpt',
+                     '"$WORKSPACE"/data/datasets/its/its/qa/IVF4,PQ64_populated.index'):
+        assert fragment in script, fragment
 
 
-def test_pipe_schedule_reuses_previous_interval_then_consumes_pending():
-    release = threading.Event()
+def test_qa_run_keeps_references_out_of_worker_and_rejoins_answers(tmp_path, monkeypatch):
+    spec = _spec(tmp_path)
+    ws = runner.workspace(spec)
+    questions = [
+        QARecord("q1", "its", "id", "Apa syaratnya?", ["Syarat A"], "test"),
+        QARecord("q2", "its", "id", "Kapan batasnya?", ["Batas B"], "test"),
+        QARecord("q3", "its", "id", "Tidak tersedia", ["C"], "test", available=False),
+    ]
 
-    def retrieve(query, seq_len):
-        if query == "second":
-            release.wait(1)
-        return f"{query}:{seq_len}"
+    def fake_run(self, command, log_path=None, env=None):
+        qa_dir = tmp_path / "data" / "its" / "its" / "qa_runs" / "retro"
+        sent = [json.loads(line) for line in (qa_dir / "questions.jsonl").read_text(encoding="utf-8").splitlines()]
+        assert sent == [{"question": "Apa syaratnya?"}, {"question": "Kapan batasnya?"}]
+        write_jsonl(qa_dir / "answers.jsonl", [
+            {"question": item["question"], "answer_and_def_correct_predictions": [], "generated_answer": f"ans {i}"}
+            for i, item in enumerate(sent)
+        ])
+        return "Time elapsed: 12.5 ms\nTime elapsed: 7.0 ms\n"
 
-    with StaleAsyncSchedule(retrieve) as schedule:
-        assert schedule.boundary("first", 64) == "first:64"
-        assert schedule.boundary("second", 128) == "first:64"
-        release.set()
-        assert schedule.boundary("third", 192) == "second:128"
-        assert schedule.calls == 3
-
-
-def test_dynamic_performance_model_selects_largest_probe_within_budget():
-    profile = PerformanceProfile(
-        decoder_latency_ms=(2.0,) * 256,
-        encoder_latency_ms=3.0,
-        embedding_latency_ms=4.0,
-        search_latency_ms_per_nprobe=5.0,
-        extra_overhead_ms=4.0,
-    )
-    assert profile.choose_nprobe(64, 16, nlist=64, maximum=64) == 4
-    assert profile.choose_nprobe(64, 64, nlist=8, maximum=64) == 8
-
-
-def test_piperag_without_staleness_uses_fresh_path_and_parity_is_enforced():
-    assert not uses_stale_schedule("retro", 0)
-    assert not uses_stale_schedule("piperag", 0)
-    assert uses_stale_schedule("piperag", 64)
-    expected_encoder = [np.ones((1, 2)), np.zeros((1, 2))]
-    expected_logits = np.array([[[0.1, 0.9, 0.2]]])
-    report = parity_report(
-        expected_encoder, [value + 1e-5 for value in expected_encoder],
-        expected_logits, expected_logits + 1e-5, 1e-3,
-    )
-    assert report["token_equal"] is True
-    assert report["encoder_atol"] == report["decoder_atol"] == 1e-3
-    with pytest.raises(RuntimeError, match="parity failed"):
-        parity_report(expected_encoder, expected_encoder, expected_logits, expected_logits[..., ::-1], 1e-3)
-
-    encoder_drift = [value + 1.5e-3 for value in expected_encoder]
-    relaxed = parity_report(
-        expected_encoder, encoder_drift, expected_logits, expected_logits + 1.5e-3,
-        encoder_tolerance=2e-3, decoder_tolerance=2e-3,
-    )
-    assert relaxed["encoder_max_abs"] < relaxed["encoder_atol"]
-    with pytest.raises(RuntimeError, match=r"encoder_max_abs=.*atol=0.001"):
-        parity_report(
-            expected_encoder, encoder_drift, expected_logits, expected_logits,
-            encoder_tolerance=1e-3, decoder_tolerance=2e-3,
-        )
+    monkeypatch.setattr(Workspace, "run", fake_run)
+    manifest = {"collections": {"its": {"path": "its/its/qa", "populated_index": "i.index", "index_type": "IVF1,PQ64"}}}
+    answers, scores = runner._run_qa(spec, ws, manifest, questions, "retro")
+    assert answers[("its", "Kapan batasnya?")]["prediction"] == "ans 1"
+    assert answers[("its", "Apa syaratnya?")]["diagnostics"]["upstream_generate_ms"] == 12.5
+    assert set(scores["its"]) == {"f1", "recall", "precision"}
 
 
-def test_typed_configuration_defaults_and_validation(tmp_path):
-    retro = RetroConfig.from_dict({
-        "checkpoint": "model.ckpt", "model_config": "retro.json",
-        "onnx_encoder": "encoder.onnx", "onnx_decoder": "decoder.onnx",
-    }, tmp_path)
-    assert retro.checkpoint == (tmp_path / "model.ckpt").resolve()
-    assert retro.chunk_size == retro.retrieval_interval == 64
-    assert ServiceConfig.from_dict({}).timeout_seconds == 120
-    assert PipeRagConfig.from_dict({}).stale_steps == 64
-    assert PaperEvaluationConfig.from_dict({}).intervals == (8, 16, 32, 64)
-    with pytest.raises(ValueError, match="chunk_size=64"):
-        RetroConfig.from_dict({
-            "checkpoint": "a", "model_config": "b", "onnx_encoder": "c", "onnx_decoder": "d",
-            "chunk_size": 32,
-        }, tmp_path)
+def test_run_evaluate_writes_reports_with_upstream_latency(tmp_path, monkeypatch):
+    spec = _spec(tmp_path)
+    bundle = DatasetBundle([_document("d1", "id")], [QARecord("q1", "its", "id", "Apa?", ["ya"], "test")])
+    manifest_path = tmp_path / "data" / "its" / "index-manifest.json"
+    manifest_path.parent.mkdir(parents=True)
+    manifest_path.write_text(json.dumps({
+        "retro_fingerprint": spec.retro.fingerprint(), "corpus_fingerprint": "c",
+        "collections": {"its": {"path": "its/its/qa", "populated_index": "i", "index_type": "IVF1,PQ64"}},
+    }), encoding="utf-8")
+    monkeypatch.setattr(runner, "_run_qa", lambda *args: ({("its", "Apa?"): {
+        "prediction": "ya", "context": "x", "diagnostics": {"upstream_generate_ms": 42.0}}}, {"its": {"f1": 1.0}}))
+    reports = runner.run_evaluate(spec, bundle, tmp_path / "out", ("retro", "piperag"))
+    assert set(reports) == {"retro", "piperag"}
+    row = json.loads((tmp_path / "out" / "piperag" / "predictions.jsonl").read_text().splitlines()[0])
+    assert row["latency_ms"] == 42.0 and row["technique"] == "piperag"
+    config = json.loads((tmp_path / "out" / "retro" / "config.json").read_text())
+    assert config["decoding"]["no_repeat_ngram_size"] == 3 and config["decoding"]["use_stale"] is False
 
 
-def test_json_grpc_contract_retries_once_and_forwards_deadline():
-    calls = []
+def test_latency_script_starts_upstream_server_then_client(tmp_path):
+    spec = _spec(tmp_path)
+    db = {"path": "its/its/paper_db", "populated_index": "IVF4,PQ64_populated.index", "index_type": "IVF4,PQ64",
+          "chunks": 10}
+    paths = runner._perf_paths(spec, "its_paper_db", "IVF4,PQ64")
+    script = runner.latency_script(spec, "its", db, paths, "dynamic_nprobe")
+    lines = script.splitlines()
+    assert lines[0] == "cd inference || exit 1"
+    assert "python faiss_server.py --mode faiss" in lines[1] and "--use_perf_model" in lines[1]
+    assert lines[1].endswith("&")
+    assert any("evaluate_rag_performance.py" in line and "--mode dynamic_nprobe" in line for line in lines)
+    assert all("-" not in value for value in paths.values())  # upstream rewrites '-' to '_'
+    assert "local_gpu_performance_search_its_paper_db_IVF4,PQ64.pickle" in paths["retrieval_model_path"]
 
-    def transport(method, payload, timeout):
-        calls.append((method, payload, timeout))
-        if len(calls) == 1:
-            raise TimeoutError("deadline")
-        return {"protocol_version": 1, "status": "ok", "value": 7}
 
-    client = JsonGrpcClient("fake", "rag.Test", ServiceConfig(timeout_seconds=9), transport)
-    assert client.call("Generate", {"index_id": "x"})["value"] == 7
-    assert len(calls) == 2 and calls[0][2] == 9
-    assert calls[0][1]["protocol_version"] == 1
+def test_pareto_join_matches_upstream_dataframes():
+    perplexity = [
+        {"eval_set": "its_holdout", "nprobe": "4", "retrieval_interval": 64, "staleness": False, "perplexity": 20.0,
+         "seq_len": 1024, "index_type": "IVF4,PQ64"},
+        {"eval_set": "its_holdout", "nprobe": "dynamic", "retrieval_interval": 32, "staleness": True,
+         "perplexity": 19.0, "seq_len": 1024, "index_type": "IVF4,PQ64"},
+        {"eval_set": "its_holdout", "nprobe": "8", "retrieval_interval": 64, "staleness": False, "perplexity": 18.0},
+    ]
+    latency = [
+        {"dbname": "its_paper_db", "nprobe": "4", "retrieval_interval": 64, "staleness": False,
+         "sequence_latency_total_ms": [100.0, 300.0]},
+        {"dbname": "its_paper_db", "nprobe": "dynamic", "retrieval_interval": 32, "staleness": True,
+         "sequence_latency_total_ms": [50.0]},
+        {"dbname": "its_paper_db", "nprobe": "1", "retrieval_interval": 64, "staleness": None,
+         "sequence_latency_total_ms": [10.0]},
+    ]
+    rows = runner.pareto_rows(perplexity, latency, {"its_holdout": "its_paper_db"})
+    assert [(row["technique"], row["nprobe"], row["latency_ms"]) for row in rows] == [
+        ("retro", "4", 200.0), ("piperag", "dynamic", 50.0)]
+    assert rows[1]["dynamic_nprobe"] is True and rows[0]["collection"] == "its"
 
 
-def test_json_grpc_contract_rejects_protocol_and_index_mismatch():
-    config = ServiceConfig()
-    wrong_protocol = JsonGrpcClient(
-        "fake", "rag.Test", config,
-        lambda *_: {"protocol_version": 2, "status": "ok"},
-    )
-    with pytest.raises(ServiceError, match="protocol version mismatch"):
-        wrong_protocol.call("Health", {}, retry=False)
-    wrong_index = JsonGrpcClient(
-        "fake", "rag.Test", config,
-        lambda *_: {"protocol_version": 1, "status": "error", "error": "index fingerprint mismatch"},
-    )
-    with pytest.raises(ServiceError, match="index fingerprint mismatch"):
-        wrong_index.call("LoadIndex", {}, retry=False)
+def test_generation_time_parser_reads_upstream_stdout():
+    stdout = "Input sequence:\nfoo\nTime elapsed: 1.5 ms\nDone.\nTime elapsed: 2e3 ms\n"
+    assert runner.parse_generation_times(stdout) == [1.5, 2000.0]
 
 
 def test_compare_allows_cross_model_runs_but_labels_controlled_pair(tmp_path):
@@ -403,47 +367,16 @@ def test_compare_allows_cross_model_runs_but_labels_controlled_pair(tmp_path):
     baseline, candidate = tmp_path / "dillema.jsonl", tmp_path / "retro.jsonl"
     write_jsonl(baseline, [row("dillema", "model-a")])
     write_jsonl(candidate, [row("retro", "model-b")])
-    compared = run_compare_techniques(baseline, candidate, tmp_path / "cross")
-    assert compared["comparability"] == "cross_model"
+    assert run_compare_techniques(baseline, candidate, tmp_path / "cross")["comparability"] == "cross_model"
     write_jsonl(baseline, [row("retro", "same-checkpoint")])
     write_jsonl(candidate, [row("piperag", "same-checkpoint")])
     controlled = run_compare_techniques(baseline, candidate, tmp_path / "controlled")
     assert controlled["comparability"] == "controlled_same_checkpoint"
-    assert controlled["warning"] is None
 
 
-def test_real_grpc_contract_with_fake_inference_service_timeout_retry_and_profile():
-    calls = {"generate": 0}
-
-    def health(request):
-        return {"protocol_version": request["protocol_version"], "status": "ok", "role": "fake"}
-
-    def generate(request):
-        calls["generate"] += 1
-        time.sleep(.3)
-        return {"protocol_version": request["protocol_version"], "status": "ok", "prediction": "x"}
-
-    def profile(request):
-        return {
-            "protocol_version": request["protocol_version"], "status": "ok",
-            "profile": {"hardware_fingerprint": "stale-hardware", "cache_reason": "rebuild_required"},
-        }
-
-    server, port = create_json_server(
-        "rag.InferenceService", {"Health": health, "Generate": generate, "ProfileGeneration": profile},
-        "127.0.0.1", 0,
-    )
-    server.start()
-    client = InferenceServiceClient(ServiceConfig(
-        inference_endpoint=f"127.0.0.1:{port}", timeout_seconds=.1,
-    ))
-    try:
-        assert client.health()["role"] == "fake"
-        response = client.profile_generation({})
-        assert response["profile"]["hardware_fingerprint"] == "stale-hardware"
-        with pytest.raises(ServiceError, match="after 2 attempt"):
-            client.generate({"question": "timeout"})
-        assert calls["generate"] == 2
-    finally:
-        client.close()
-        server.stop(0).wait()
+def test_provenance_hash_is_line_ending_independent(tmp_path):
+    lf, crlf = tmp_path / "a.py", tmp_path / "b.py"
+    lf.write_bytes(b"x = 1\ny = 2\n")
+    crlf.write_bytes(b"x = 1\r\ny = 2\r\n")
+    digest = lambda p: hashlib.sha256(p.read_bytes().replace(b"\r\n", b"\n")).hexdigest()  # noqa: E731
+    assert digest(lf) == digest(crlf)

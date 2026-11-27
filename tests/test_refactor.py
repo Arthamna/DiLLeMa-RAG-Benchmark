@@ -43,14 +43,16 @@ def test_only_expected_technique_directories_exist():
     assert names == {"dillema", "retro", "piperag", "bge_m3", "self_rag", "rank_zephyr"}
 
 
-def test_inference_image_installs_project_with_uv_and_checks_import():
-    dockerfile = (ROOT / "docker" / "Dockerfile.inference").read_text(encoding="utf-8")
+def test_piperag_image_copies_vendored_upstream_into_workspace_and_checks_imports():
+    dockerfile = (ROOT / "docker" / "Dockerfile.piperag").read_text(encoding="utf-8")
     assert "nvidia/cuda:13.2.1-cudnn-runtime-ubuntu24.04" in dockerfile
-    assert 'uv pip install --python "$VIRTUAL_ENV/bin/python" --no-cache --no-deps .' in dockerfile
-    assert "import rag_benchmark.techniques.retro.inference_service" in dockerfile
-    assert "--system" not in dockerfile
+    assert "COPY third_party/piperag /workspace" in dockerfile
+    assert "ENV WORKSPACE=/workspace" in dockerfile
+    assert "'transformers==4.21.0'" in dockerfile
+    assert "import faiss_retrieval, train_retro, modeling_retro" in dockerfile
 
 
-def test_host_setup_preloads_pytorch_before_onnxruntime():
+def test_host_setup_no_longer_installs_onnx_or_faiss():
     script = (ROOT / "scripts" / "setup_ubuntu.sh").read_text(encoding="utf-8")
-    assert script.index("import torch") < script.index("import onnxruntime as ort")
+    assert "--extra inference" not in script
+    assert "onnxruntime" not in script

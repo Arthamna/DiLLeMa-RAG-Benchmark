@@ -50,7 +50,7 @@ def test_presets_keep_128_tokens_despite_legacy_environment(dataset, tmp_path, m
     assert spec.generator.profile == "qwen"
     assert spec.generator.quantization == "4bit"
     assert spec.self_rag.embedding_batch_size == 8
-    assert spec.services is spec.retro is spec.piperag is None
+    assert spec.retro is spec.piperag is None
     assert spec.index_root == ROOT / "artifacts/indexes/pipe-retro-90"
     public = spec.public_dict()
     assert public["retrieval"] == {"candidates": 40, "top_k": 10}
@@ -67,7 +67,7 @@ def test_cli_selection_ignores_invalid_unselected_configs(tmp_path, monkeypatch)
     )
     spec = benchmark.ExperimentSpec.load(path, "self_rag")
     assert spec.techniques == ("self_rag",)
-    assert spec.generator is spec.bge_m3 is spec.rank_zephyr is spec.services is None
+    assert spec.generator is spec.bge_m3 is spec.rank_zephyr is spec.retro is None
 
 
 def test_api_profile_and_disabled_selected_technique(tmp_path, monkeypatch):
@@ -208,7 +208,6 @@ def test_all_four_groups_write_ten_outputs_with_one_index_per_group(tmp_path, mo
     monkeypatch.setattr(benchmark, "_local_runner", local_runner)
     monkeypatch.setattr(benchmark, "index_retro", forbidden)
     monkeypatch.setattr(benchmark, "evaluate_retro", forbidden)
-    monkeypatch.setattr(benchmark, "_unload_remote_inference", forbidden)
     output = tmp_path / "run"
     manifest = benchmark.run_benchmark(path, "all", output)
     assert events == [(stage, group) for stage in ("index", "evaluate") for group in GROUPS]

@@ -6,118 +6,71 @@ maksimum 128 token. Setup, smoke test GPU, full run ITS/UniQA, serta command
 per keluarga tersedia di [Runbook empat teknik](RUN.md#dillema-bge-m3-self-rag-dan-rankzephyr-pada-featold-90).
 Preset ini tidak membutuhkan Java atau layanan Docker RETRO/PipeRAG.
 
-Matriks RETRO/PipeRAG yang sudah ada tetap tersedia pada ITS dan UniQA:
+Matriks RETRO/PipeRAG tersedia pada ITS dan UniQA:
 
 - `dillema`: pipeline RAG dokumen yang sudah ada.
-- `retro`: checkpoint RETRO dengan retrieval fresh/sinkron setiap 64 token.
-- `piperag`: checkpoint RETRO yang sama dengan retrieval stale/asinkron dan
-  pemilihan `nprobe` dinamis berdasarkan profil hardware.
+- `retro`: checkpoint RETRO, `qa/generate_answer_using_faiss.py --use-stale 0`.
+- `piperag`: checkpoint yang sama, `--use-stale 1`, plus perplexity/latency
+  stale dan `nprobe` dinamis dari performance model upstream.
 
 RETRO dan PipeRAG adalah pasangan terkontrol. Perbandingan DiLLeMa dengan
-RETRO/PipeRAG tetap berguna, tetapi ditandai sebagai perbandingan lintas model.
+RETRO/PipeRAG ditandai sebagai perbandingan lintas model.
 
-## Arsitektur
+## Arsitektur RETRO/PipeRAG
+
+Kode upstream [`amazon-science/piperag@b6eb158`](https://github.com/amazon-science/piperag)
+di-copy apa adanya ke `third_party/piperag/` (alur asli `src → qa → inference`).
+Hanya patch minimal yang tercatat di
+[`third_party/piperag/PATCHES.md`](third_party/piperag/PATCHES.md) (P1–P6) yang
+diterapkan, untuk dua tujuan: input domain ITS/UniQA, dan muat di GPU 16 GB.
+`PROVENANCE.json` menyimpan SHA-256 upstream dan vendor setiap file; tes dan
+`doctor` gagal jika ada perubahan yang tidak terdaftar.
 
 ```text
-benchmark host
-  ├─ DiLLeMa (lokal/API)
-  ├─ retrieval:50051 (CPU, MiniLM + FAISS IndexIVFFlat)
-  └─ inference:50052 (satu GPU, RETRO encoder/decoder ONNX)
+benchmark host (uv, Python 3.11)
+  └─ techniques/retro/runner.py  ── docker compose run --rm piperag ──▶  $WORKSPACE=/workspace
+       (ekspor dokumen/pertanyaan,                                        ├─ src/data/*   index IVF,PQ
+        baca output upstream,                                             ├─ qa/*         QA (PyTorch generate)
+        gabung referensi & metrik)                                        ├─ src/*        perplexity
+                                                                          └─ inference/*  ONNX + faiss_server latency
 ```
-
-Runtime tidak mengimpor `reference/`. Model inference minimum dari PipeRAG
-commit `b6eb158` di-vendor di `src/rag_benchmark/_vendor/piperag/` dengan
-Apache-2.0; lineage RETRO dikunci pada commit `6945cdd`.
 
 ## Prasyarat
 
-- Linux, Docker Compose, NVIDIA driver 580 atau lebih baru, dan NVIDIA Container Toolkit.
-- Satu GPU NVIDIA untuk service inference.
+- Linux, Docker Compose, NVIDIA driver 580+, dan NVIDIA Container Toolkit.
 - Python 3.11–3.12 dan `uv` untuk CLI benchmark host.
-- Checkpoint RETRO `model.ckpt` dan konfigurasi `retro.json`, disediakan manual.
-- Kredensial/model DiLLeMa melalui backend Hugging Face atau API kompatibel OpenAI.
+- Checkpoint RETRO `model.ckpt` dan `retro.json` di `models/` (disediakan manual).
 
-Checkpoint, model weights, ONNX, index, dan hasil benchmark tidak masuk Git.
-SHA-256 checkpoint/ONNX direkam di manifest.
-
-Stack GPU mengikuti patch RTX 50-series dari `feat/rankify-50`: PyTorch
-`2.13.0+cu132`, CUDA 13.2/cuDNN 9, dan ONNX Runtime GPU 1.27. RTX 5080
-terdeteksi sebagai `sm_120`; setup dan health check menolak wheel yang tidak
-memuat arsitektur tersebut. Image retrieval tetap memakai Torch CPU-only.
-
-## Setup
+## Setup dan menjalankan
 
 ```bash
 cp .env.example .env
-mkdir -p models artifacts/onnx artifacts/indexes artifacts/huggingface
-cp /path/to/model.ckpt models/model.ckpt
-cp /path/to/retro.json models/retro.json
 bash scripts/setup_ubuntu.sh
-docker compose up --build -d
+docker compose build piperag
+uv run --no-sync python -m rag_benchmark doctor --config configs/experiments/its.yaml
+uv run --no-sync python -m rag_benchmark benchmark   --config configs/experiments/its.yaml --stage all --output artifacts/benchmarks/its
 ```
 
-Isi `LLM_BASE_URL`, `LLM_API_KEY`, dan `LLM_MODEL` di `.env`, lalu:
-
-```bash
-set -a; source .env; set +a
-uv run --no-sync python -m rag_benchmark doctor \
-  --config configs/experiments/its.yaml
-```
-
-`doctor` memeriksa versi protokol, mount checkpoint, CUDA, provider ONNX,
-fingerprint artifact, dan kesehatan kedua service. Export ONNX hanya diulang jika
-hash checkpoint, konfigurasi, kode runtime, atau versi Torch/ONNX berubah. Sebelum artifact siap,
-token argmax dan logit PyTorch-versus-ONNX harus lolos toleransi numerik.
-
-## Menjalankan benchmark
-
-```bash
-uv run --no-sync python -m rag_benchmark benchmark \
-  --config configs/experiments/its.yaml \
-  --stage all \
-  --output artifacts/benchmarks/its
-
-uv run --no-sync python -m rag_benchmark benchmark \
-  --config configs/experiments/uniqa.yaml \
-  --stage all \
-  --output artifacts/benchmarks/uniqa
-```
-
-`--techniques` hanya menerima `dillema,retro,piperag`. Stage `all` membangun dua
-index (QA dan paper hold-out), mengalibrasi profil, menjalankan QA, perplexity,
-dan sweep latency. Stage `index` dan `evaluate` dapat dipakai terpisah.
-
-Preset resmi menetapkan greedy decoding dan maksimum 128 token jawaban untuk
-semua teknik. Prompt RETRO/PipeRAG berbentuk `Question: …\nAnswer:`, ditrunkasi
-dan di-left-pad tepat 64 token.
+Stage `index` menjalankan script index upstream per koleksi. Stage `evaluate`
+menjalankan QA upstream, lalu perplexity, profil performa, dan latency upstream
+untuk Pareto. Lihat [RUN.md](RUN.md) untuk detail dan batas memori GPU.
 
 ## Output
 
-Setiap teknik menghasilkan `predictions.jsonl`, `metrics.json`, `config.json`,
-dan `manifest.json`. Root run berisi leaderboard JSON/CSV. Paper evaluation
-menulis `paper/pareto.json`, `paper/pareto.csv`, `paper/pareto.png`, dan profil.
-
-Diagnostics per QA mencakup token prompt/generasi, token per detik, jumlah
-retrieval, interval/staleness, fixed/dynamic `nprobe`, serta latency embedding,
-search, wait, encoder, decoder, dan end-to-end.
-
-Hold-out paper adalah 10% dokumen per bahasa berdasarkan SHA-256 seed 42,
-minimal satu dokumen, dan tidak pernah masuk index paper. Perplexity memakai
-maksimum 32 window × 1.024 token per bahasa. DiLLeMa tidak diberi perplexity
-karena backend generiknya tidak menjamin logit yang sebanding.
+Setiap teknik menghasilkan `predictions.jsonl`, `metrics.json` (termasuk
+`upstream_na_quality` dari `qa/eval_na_quality.py`), `config.json`, dan
+`manifest.json`. `paper/` berisi `pareto.{json,csv,png}` serta DataFrame
+perplexity/latency mentah upstream.
 
 ## Verifikasi
 
 ```bash
 uv run --no-sync pytest
-docker compose ps
-docker compose logs retrieval inference
 ```
 
-Host pengembangan tanpa GPU tetap dapat menjalankan unit/contract test. Full
-acceptance, export/parity ONNX, dan angka Pareto harus dijalankan pada mesin GPU;
-angka latency adalah hasil hardware lokal, bukan klaim reproduksi absolut
-konfigurasi dua-host dari paper PipeRAG.
+Tes host tidak memerlukan GPU atau Docker; mereka memeriksa batas vendor
+(provenance), kesetaraan patch P2/P3, dan perintah yang dibangkitkan runner.
+Angka kualitas, perplexity, dan latency harus dijalankan pada mesin GPU dan
+adalah hasil hardware lokal, bukan reproduksi absolut paper PipeRAG.
 
-Lihat [RUN.md](RUN.md) untuk checklist operasional dan
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) untuk atribusi.
+Lihat [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) untuk atribusi.

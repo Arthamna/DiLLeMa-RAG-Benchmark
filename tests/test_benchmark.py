@@ -27,20 +27,14 @@ source: dataset
 index_root: indexes
 techniques: {techniques}
 evaluation: {{split: test}}
-services:
-  retrieval_endpoint: localhost:50051
-  inference_endpoint: localhost:50052
 retro:
-  checkpoint: /models/model.ckpt
-  model_config: /models/retro.json
-  onnx_encoder: /onnx/encoder.onnx
-  onnx_decoder: /onnx/decoder.onnx
+  model_dir: models
+  data_dir: piperag_data
 piperag:
-  retrieval_interval: 64
-  stale_steps: 64
+  extra_overhead_ms: 10
 paper_evaluation:
-  intervals: [8, 16, 32, 64]
-  nprobes: [1, 2, 4]
+  perplexity_modes: [original, stale]
+  latency_modes: [fixed_nprobe]
 """,
         encoding="utf-8",
     )
@@ -84,10 +78,11 @@ def test_technique_parser_is_ordered_and_rejects_legacy_names():
 def test_experiment_yaml_loads_typed_remote_configuration(tmp_path):
     spec = ExperimentSpec.load(_config(tmp_path))
     assert spec.techniques == ("retro", "piperag")
-    assert spec.retro.chunk_size == 64
-    assert spec.retro.max_new_tokens == 128
-    assert spec.piperag.stale_steps == 64
-    assert spec.services.retrieval_index_root == "/data/indexes"
+    assert spec.retro.model_dir == (tmp_path / "models").resolve()
+    assert spec.retro.data_dir == (tmp_path / "piperag_data").resolve()
+    assert spec.retro.total_length == 64 + spec.retro.max_new_tokens
+    assert spec.piperag.cli_args() == ["--extra_overhead_ms", "10"]
+    assert spec.paper.perplexity_modes == ("original", "stale")
     assert spec.paper.seed == 42
 
 

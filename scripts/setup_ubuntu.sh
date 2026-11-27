@@ -12,9 +12,9 @@ fi
 uv python install
 
 if [[ "${INSTALL_QUANTIZED:-1}" == "1" ]]; then
-  uv sync --locked --extra api --extra dev --extra hf --extra quantized --extra paper --extra inference --extra bge-m3 --extra self-rag
+  uv sync --locked --extra api --extra dev --extra hf --extra quantized --extra paper --extra bge-m3 --extra self-rag
 else
-  uv sync --locked --extra api --extra dev --extra hf --extra paper --extra inference --extra bge-m3 --extra self-rag
+  uv sync --locked --extra api --extra dev --extra hf --extra paper --extra bge-m3 --extra self-rag
 fi
 
 uv run --no-sync python - <<'PY'
@@ -22,10 +22,6 @@ import datasets
 import numpy
 import pyarrow
 import torch
-# ONNX Runtime's CUDA wheel relies on the CUDA/cuDNN libraries bundled with
-# PyTorch when the host does not have a system-wide CUDA toolkit.  PyTorch must
-# therefore be imported first so those shared libraries are preloaded.
-import onnxruntime as ort
 
 if tuple(int(value) for value in numpy.__version__.split(".")[:2]) >= (2, 0):
     raise SystemExit(f"Runtime bersama harus memakai NumPy 1.x, ditemukan {numpy.__version__}.")
@@ -51,18 +47,14 @@ if architecture not in architectures:
     raise SystemExit(
         f"GPU memerlukan {architecture}, tetapi wheel PyTorch hanya mendukung {architectures}."
     )
-if "CUDAExecutionProvider" not in ort.get_available_providers():
-    raise SystemExit(f"ONNX Runtime tidak menyediakan CUDAExecutionProvider: {ort.get_available_providers()}")
 
 print("PyTorch:", torch.__version__)
 print("CUDA runtime:", torch.version.cuda)
 print("GPU:", torch.cuda.get_device_name(0))
 print("Capability:", capability)
 print("Wheel architectures:", architectures)
-print("ONNX Runtime:", ort.__version__)
-print("ONNX providers:", ort.get_available_providers())
 print("CUDA smoke test:", torch.ones(1, device="cuda"))
 PY
 echo "Setup selesai. Jalankan command project dengan: uv run --no-sync <command>"
-echo "Jalankan service RETRO/PipeRAG dengan: docker compose up --build -d"
+echo "Build image upstream RETRO/PipeRAG dengan: docker compose build piperag"
 echo "Untuk RankZephyr, jalankan: bash scripts/setup_rank_zephyr_ubuntu.sh (empat teknik lokal tidak memerlukan Docker/Java)."

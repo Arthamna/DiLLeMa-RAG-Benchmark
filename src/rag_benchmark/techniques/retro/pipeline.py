@@ -2,36 +2,29 @@ from __future__ import annotations
 
 from typing import Any
 
-from ...shared.records import RetrievedEvidence, TechniqueResult
+from ...shared.records import TechniqueResult
 
 
 class RetroPipeline:
+    """Serves answers that upstream ``qa/generate_answer_using_faiss.py`` already produced.
+
+    Upstream generates a whole question file in one process, so the runner runs it
+    in batch and then replays the answers through the benchmark's per-question
+    evaluator.
+    """
+
     name = "retro"
 
-    def __init__(self, client, indexes: dict[str, str], generation: dict[str, Any]):
-        self.client = client
-        self.indexes = indexes
-        self.generation = dict(generation)
+    def __init__(self, answers: dict[tuple[str, str], dict[str, Any]]):
+        self.answers = answers
 
     def answer(self, collection: str, question: str) -> TechniqueResult:
-        if collection not in self.indexes:
-            raise KeyError(f"No RETRO index for collection {collection}")
-        response = self.client.generate({
-            "mode": self.name,
-            "index_id": self.indexes[collection],
-            "question": question,
-            **self.generation,
-        })
-        evidence = [RetrievedEvidence(
-            source_id=str(item.get("source_id") or ""),
-            chunk_id=str(item.get("chunk_id") or ""),
-            text=str(item.get("text") or ""),
-            rerank_score=float(item.get("score", 0.0)),
-            metadata=dict(item.get("metadata") or {}),
-        ) for item in response.get("evidence", [])]
+        value = self.answers[(collection, question)]
         return TechniqueResult(
-            prediction=str(response.get("prediction") or ""),
-            context="\n\n".join(item.text for item in evidence),
-            evidence=evidence,
-            diagnostics=dict(response.get("diagnostics") or {}),
+            prediction=value["prediction"],
+            # Upstream retrieves inside RetroModelLMHead.generate and does not export
+            # the neighbours; the marker keeps the record from being classified "no_evidence".
+            context=value["context"],
+            evidence=[],
+            diagnostics=value["diagnostics"],
         )

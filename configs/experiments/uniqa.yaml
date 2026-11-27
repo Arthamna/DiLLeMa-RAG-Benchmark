@@ -27,41 +27,33 @@ generator:
       temperature: 0
       max_tokens: 128
 
-services:
-  retrieval_endpoint: 127.0.0.1:50051
-  inference_endpoint: 127.0.0.1:50052
-  retrieval_index_root: /data/indexes
-  timeout_seconds: 120
-  protocol_version: 1
-  max_message_mb: 64
 retro:
-  checkpoint: /models/model.ckpt
-  model_config: /models/retro.json
-  onnx_encoder: /onnx/retro_encoder.onnx
-  onnx_decoder: /onnx/retro_decoder.onnx
-  tokenizer: t5-base
-  retriever_model: sentence-transformers/all-MiniLM-L6-v2
-  chunk_size: 64
-  num_neighbours: 2
-  continuation_chunks: 1
-  retrieval_interval: 64
+  # Upstream PipeRAG (third_party/piperag @ b6eb158) runs in the `piperag` Compose service.
+  # model_dir holds model.ckpt + retro.json and is mounted at $WORKSPACE/data/model.
+  model_dir: ../../models
+  # Chunk shards, FAISS indexes, question/answer files and upstream outputs ($WORKSPACE/data/datasets).
+  data_dir: ../../artifacts/piperag
+  executor: docker
+  # auto = IVF{nlist},PQ64 sized to the corpus (upstream index_factory naming); or any faiss string.
+  index_type: auto
+  pq_m: 64
   nprobe: 16
-  max_new_tokens: 128
+  # Upstream qa/ uses min_len = max_len = 64-token prompt + answer tokens (EOS suppressed).
+  max_new_tokens: 64
 piperag:
-  retrieval_interval: 64
-  stale_steps: 64
-  dynamic_nprobe: true
-  search_latency_budget_discount: 1.0
-  extra_overhead_ms: 10.0
-  min_nprobe: 1
-  max_nprobe: 64
+  # null = keep each upstream script's own default for the performance model flags.
+  extra_overhead_ms: null
+  search_latency_budget_discount: null
+  min_nprobe: null
+  max_nprobe: null
 paper_evaluation:
   enabled: true
   holdout_fraction: 0.10
   seed: 42
-  max_windows_per_language: 32
-  window_tokens: 1024
-  latency_warmups: 1
-  latency_repetitions: 5
-  intervals: [8, 16, 32, 64]
-  nprobes: [1, 2, 4, 8, 16, 32, 64]
+  perplexity_modes: [original, stale, stale_dynamic_nprobe]
+  latency_modes: [fixed_nprobe, dynamic_nprobe]
+  latency_runs: 5
+  # Label for upstream perf pickles; letters, digits, '_' and '.' only.
+  server_name: local_gpu
+  # Caps upstream's perplexity batch size (64 x 1024 tokens) for 16 GB GPUs; null = upstream.
+  max_eval_batch_size: 8
