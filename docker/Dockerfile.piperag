@@ -1,18 +1,19 @@
-# Upstream PipeRAG (third_party/piperag @ b6eb158) in its original $WORKSPACE layout.
+# This image runs the upstream PipeRAG code (piperag @ b6eb158) in its original
+# $WORKSPACE layout. The code is in src/rag_benchmark/techniques/piperag.
 #
-# Versions follow piperag/README.md except where the RTX 50 series (sm_120)
-# forces a newer stack. Every deviation is listed here; no code change is needed
-# for them except the registered P5a (torch.onnx.export dynamo=False).
+# The versions follow piperag/README.md. The RTX 50 series (sm_120) needs a newer
+# stack, so some versions are different. This table lists each difference. Only
+# torch needs a code change, the registered patch P5a (dynamo=False).
 #
 #   upstream                     here                       reason
 #   python 3.9                   3.10                       oldest Python with torch 2.13 cu132 wheels
 #   torch 2.1.0 (cu118)          2.13.0+cu132               sm_120 kernels
 #   onnxruntime-gpu 1.16         1.27.0                     CUDA 13 execution provider
-#   onnx 1.15                    1.23.0                     opset/IR compatible with torch 2.13 exporter
-#   pytorch-lightning 1.7.4      1.9.5 (PL_VERSION)         1.7.x predates torch 2.x support
-#   faiss-gpu/cpu 1.7.4 (conda)  faiss-cpu 1.7.4 (pip)      upstream CPU-only option; pip wheel
-#   transformers 4.21.0          4.21.0                     unchanged (generation_utils import)
-#   sentence-transformers 2.2.2  2.2.2 + huggingface_hub<0.26  unchanged; hub pin keeps cached_download
+#   onnx 1.15                    1.23.0                     works with the torch 2.13 exporter
+#   pytorch-lightning 1.7.4      1.9.5 (PL_VERSION)         1.7.x does not support torch 2.x
+#   faiss-gpu/cpu 1.7.4 (conda)  faiss-cpu 1.7.4 (pip)      the upstream CPU option, as a pip wheel
+#   transformers 4.21.0          4.21.0                     same (generation_utils import)
+#   sentence-transformers 2.2.2  2.2.2 + huggingface_hub<0.26  same; the hub pin keeps cached_download
 #   einops 0.6.0, torchmetrics 0.11.4, numpy<2, pandas, scikit-learn, grpcio-tools
 FROM nvidia/cuda:13.2.1-cudnn-runtime-ubuntu24.04
 COPY --from=ghcr.io/astral-sh/uv:0.12.10 /uv /uvx /bin/
@@ -29,7 +30,14 @@ RUN uv pip install --python "$VIRTUAL_ENV/bin/python" --no-cache 'torch==2.13.0+
         'faiss-cpu==1.7.4' 'onnx==1.23.0' 'onnxruntime-gpu==1.27.0' 'grpcio-tools' 'protobuf<5' \
         'pandas<2.3' 'scikit-learn<1.6' 'tqdm' 'requests'
 ENV WORKSPACE=/workspace PYTHONUNBUFFERED=1 TOKENIZERS_PARALLELISM=false
-COPY third_party/piperag /workspace
+# Copy only the upstream parts. The DiLLeMa glue modules stay out of $WORKSPACE.
+# The benchmark mounts the RETRO checkpoint folder at run time.
+ARG PIPERAG=src/rag_benchmark/techniques/piperag
+COPY ${PIPERAG}/src /workspace/src
+COPY ${PIPERAG}/qa /workspace/qa
+COPY ${PIPERAG}/inference /workspace/inference
+COPY ${PIPERAG}/data/model/retro.json ${PIPERAG}/data/model/README.md /workspace/data/model/
+COPY ${PIPERAG}/LICENSE ${PIPERAG}/NOTICE ${PIPERAG}/README.md ${PIPERAG}/ATTRIBUTION.txt /workspace/
 WORKDIR /workspace
 RUN mkdir -p /workspace/data/datasets /workspace/plots /workspace/inference/performance \
         /workspace/src/onnx_retro_encoder /workspace/src/onnx_retro_decoder \

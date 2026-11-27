@@ -142,7 +142,7 @@ schema_outputs = {
 # merge inputs and outputs to a single schema
 schema = {**schema_inputs, **schema_outputs} 
 
-def get_batch_size(retrieval_interval): # [DiLLeMa P6] capped by PIPERAG_MAX_EVAL_BATCH_SIZE when set
+def get_batch_size(retrieval_interval):
     return min(_upstream_batch_size(retrieval_interval), int(os.getenv("PIPERAG_MAX_EVAL_BATCH_SIZE") or 64))
 
 def _upstream_batch_size(retrieval_interval):

@@ -23,10 +23,10 @@ from .techniques.dillema.config import PipelineConfig
 from .techniques.dillema.runner import run_evaluate as evaluate_dillema
 from .techniques.dillema.runner import run_index as index_dillema
 from .techniques.piperag.config import PipeRagConfig
-from .techniques.retro.config import PaperEvaluationConfig, RetroConfig
-from .techniques.retro.runner import run_evaluate as evaluate_retro
-from .techniques.retro.runner import run_index as index_retro
-from .techniques.retro.runner import run_paper_evaluation
+from .techniques.piperag.config import PaperEvaluationConfig, RetroConfig
+from .techniques.piperag.runner import run_evaluate as evaluate_retro
+from .techniques.piperag.runner import run_index as index_retro
+from .techniques.piperag.runner import run_paper_evaluation
 from .techniques.bge_m3.config import BgeM3Config
 from .techniques.self_rag.config import SelfRagConfig
 from .techniques.rank_zephyr.config import RankZephyrConfig

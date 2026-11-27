@@ -241,11 +241,11 @@ class RelativePositionBias(nn.Module):
         ret += torch.where(is_small, n, val_if_large)
         return ret
 
-    def compute_bias(self, qlen, klen, query_offset=0): # [DiLLeMa P3]
+    def compute_bias(self, qlen, klen, query_offset=0):
         """ Compute binned relative position bias """
         context_position = torch.arange(qlen, dtype=torch.long,
                                         device=self.relative_attention_bias.weight.device)[:, None]
-        context_position = context_position + query_offset # [DiLLeMa P3]
+        context_position = context_position + query_offset
         memory_position = torch.arange(klen, dtype=torch.long,
                                        device=self.relative_attention_bias.weight.device)[None, :]
         relative_position = memory_position - context_position # shape (qlen, klen)
@@ -275,7 +275,7 @@ class RelativePositionBias(nn.Module):
         return values
 
     @torch.no_grad()
-    def forward(self, qlen, klen, query_offset=0): # [DiLLeMa P3]
+    def forward(self, qlen, klen, query_offset=0):
         return self.compute_bias(qlen, klen, query_offset=query_offset)  # shape (num_heads, qlen, klen)
 
 
@@ -342,8 +342,6 @@ class MultiHeadAttention(nn.Module):
                 klen=attention_scores.size(-1)
             )
         else:
-            # [DiLLeMa P3] upstream built the full klen x klen bias and sliced its last row;
-            # the offset computes exactly that row in O(klen) memory.
             relative_position_bias = self.positional_bias(
                 qlen=1,
                 klen=attention_scores.size(-1),
@@ -600,7 +598,7 @@ class RetroDecoderSelfAttention(nn.Module):
         # length = q.size(-2) # with k-v cache, q size is only 1, set length as k size
         length = k.size(-2)
 
-        if use_cache: # [DiLLeMa P3] single newest query: no key is in its future
+        if use_cache:
             causal_mask = torch.zeros((1, 1, 1, length), dtype=attention_mask.dtype, device=attention_mask.device)
         else:
             causal_mask = (1.0 - torch.tril(torch.ones((length, length), dtype=torch.uint8, device=attention_mask.device)).view(1, 1, length, length)) * -10000.0

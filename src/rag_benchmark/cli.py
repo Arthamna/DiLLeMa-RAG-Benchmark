@@ -112,8 +112,8 @@ def _single_run_locked(args, parser):
     from .techniques.dillema.config import PipelineConfig
     from .techniques.dillema.runner import run_evaluate as evaluate_dillema
     from .techniques.dillema.runner import run_index as index_dillema
-    from .techniques.retro.runner import run_evaluate as evaluate_retro
-    from .techniques.retro.runner import run_index as index_retro
+    from .techniques.piperag.runner import run_evaluate as evaluate_retro
+    from .techniques.piperag.runner import run_index as index_retro
 
     if args.technique == "dillema" and args.config is None:
         if args.source is None:
@@ -168,7 +168,7 @@ def main(argv: list[str] | None = None) -> None:
         result = run_compare_techniques(args.baseline_run, args.candidate_run, args.output)
     elif args.command == "doctor":
         from .benchmark import ExperimentSpec
-        from .techniques.retro.runner import doctor
+        from .techniques.piperag.runner import doctor
         result = doctor(ExperimentSpec.load(args.config, "retro,piperag"))
     else:
         from .benchmark import run_benchmark

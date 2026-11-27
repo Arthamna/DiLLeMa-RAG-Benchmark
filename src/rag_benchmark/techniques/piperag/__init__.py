@@ -1,4 +1,4 @@
-from .config import PipeRagConfig
-from .pipeline import PipeRagPipeline
+from .config import PaperEvaluationConfig, PipeRagConfig, RetroConfig
+from .pipeline import PipeRagPipeline, RetroPipeline
 
-__all__ = ["PipeRagConfig", "PipeRagPipeline"]
+__all__ = ["PaperEvaluationConfig", "PipeRagConfig", "PipeRagPipeline", "RetroConfig", "RetroPipeline"]

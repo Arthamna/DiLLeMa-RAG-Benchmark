@@ -1,7 +1,7 @@
 """Domain adaptation glue: export ITS/UniQA documents in upstream's input formats.
 
 Nothing here changes how chunks, embeddings or indexes are computed. That is
-done by the unmodified upstream scripts in ``third_party/piperag/src/data``.
+done by the unmodified upstream scripts in ``techniques/piperag/src/data``.
 This module only writes their JSONL input and the ``*.spec.json`` files their
 loaders expect.
 """

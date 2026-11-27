@@ -1,6 +1,7 @@
 services:
-  # Upstream PipeRAG scripts (src → qa → inference) in their original $WORKSPACE layout.
-  # The benchmark CLI starts short-lived containers with `docker compose run --rm piperag ...`.
+  # This service runs the upstream PipeRAG scripts (src, then qa, then inference)
+  # in their original $WORKSPACE layout. The benchmark CLI starts one short-lived
+  # container for each step with `docker compose run --rm piperag ...`.
   piperag:
     build:
       context: .
@@ -10,7 +11,8 @@ services:
     profiles: ["piperag"]
     environment:
       PYTORCH_CUDA_ALLOC_CONF: "${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
-    # Model/data/ONNX/performance/plots bind mounts are added per run by the benchmark CLI
-    # from retro.model_dir and retro.data_dir (see techniques/retro/workspace.py).
+    # The benchmark CLI adds the bind mounts for each run. It reads them from
+    # retro.model_dir and retro.data_dir (see techniques/piperag/workspace.py).
+    # A bind mount is a host folder that the container sees at a fixed path.
     volumes:
       - ${HF_CACHE_DIR:-./artifacts/huggingface}:/root/.cache/huggingface

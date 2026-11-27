@@ -19,16 +19,19 @@ RETRO/PipeRAG ditandai sebagai perbandingan lintas model.
 ## Arsitektur RETRO/PipeRAG
 
 Kode upstream [`amazon-science/piperag@b6eb158`](https://github.com/amazon-science/piperag)
-di-copy apa adanya ke `third_party/piperag/` (alur asli `src → qa → inference`).
+di-copy apa adanya ke `src/rag_benchmark/techniques/piperag/` (alur asli `src → qa → inference`).
+Folder yang sama berisi glue DiLLeMa untuk RETRO dan PipeRAG (`runner.py`,
+`config.py`, dan lain-lain), dan checkpoint RETRO di `data/model/`.
 Hanya patch minimal yang tercatat di
-[`third_party/piperag/PATCHES.md`](third_party/piperag/PATCHES.md) (P1–P6) yang
+[`PATCHES.md`](src/rag_benchmark/techniques/piperag/PATCHES.md) (P1–P6) yang
 diterapkan, untuk dua tujuan: input domain ITS/UniQA, dan muat di GPU 16 GB.
+Patch itu tidak menambah komentar di kode upstream.
 `PROVENANCE.json` menyimpan SHA-256 upstream dan vendor setiap file; tes dan
 `doctor` gagal jika ada perubahan yang tidak terdaftar.
 
 ```text
 benchmark host (uv, Python 3.11)
-  └─ techniques/retro/runner.py  ── docker compose run --rm piperag ──▶  $WORKSPACE=/workspace
+  └─ techniques/piperag/runner.py ── docker compose run --rm piperag ──▶  $WORKSPACE=/workspace
        (ekspor dokumen/pertanyaan,                                        ├─ src/data/*   index IVF,PQ
         baca output upstream,                                             ├─ qa/*         QA (PyTorch generate)
         gabung referensi & metrik)                                        ├─ src/*        perplexity
@@ -39,7 +42,8 @@ benchmark host (uv, Python 3.11)
 
 - Linux, Docker Compose, NVIDIA driver 580+, dan NVIDIA Container Toolkit.
 - Python 3.11–3.12 dan `uv` untuk CLI benchmark host.
-- Checkpoint RETRO `model.ckpt` dan `retro.json` di `models/` (disediakan manual).
+- Checkpoint RETRO `model.ckpt` di `src/rag_benchmark/techniques/piperag/data/model/` (disediakan manual;
+  `retro.json` upstream sudah ada di sana).
 
 ## Setup dan menjalankan
 

@@ -1,1 +1,4 @@
-third_party/piperag/** -text
+src/rag_benchmark/techniques/piperag/src/** -text
+src/rag_benchmark/techniques/piperag/qa/** -text
+src/rag_benchmark/techniques/piperag/inference/** -text
+src/rag_benchmark/techniques/piperag/data/model/** -text

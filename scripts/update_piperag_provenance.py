@@ -1,10 +1,12 @@
-"""Regenerate third_party/piperag/PROVENANCE.json and PATCHES.diff against an upstream checkout.
+"""Regenerate techniques/piperag/PROVENANCE.json and PATCHES.diff against an upstream checkout.
 
 Usage:
     python scripts/update_piperag_provenance.py --upstream /path/to/piperag   # checkout at b6eb158
 
 Fails if a vendored file differs from upstream without being registered in PATCHES below
-(keep this table in sync with third_party/piperag/PATCHES.md).
+(keep this table in sync with src/rag_benchmark/techniques/piperag/PATCHES.md).
+Only the upstream parts of that folder are checked: UPSTREAM_DIRS and UPSTREAM_FILES.
+The DiLLeMa glue modules and the RETRO checkpoint in data/model are not upstream files.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VENDOR = ROOT / "third_party" / "piperag"
+VENDOR = ROOT / "src" / "rag_benchmark" / "techniques" / "piperag"
 COMMIT = "b6eb158"
 PATCHES = {
     "qa/generate_answer_using_faiss.py": ["P1"],
@@ -27,7 +29,14 @@ PATCHES = {
     "src/generate_retro_onnx.py": ["P5a"],
     "src/evaluation_perplexity_all.py": ["P6"],
 }
-SKIP = {"PROVENANCE.json", "PATCHES.md", "PATCHES.diff", "UPSTREAM_COMMIT"}
+UPSTREAM_DIRS = ("src", "qa", "inference")
+UPSTREAM_FILES = ("ATTRIBUTION.txt", "LICENSE", "NOTICE", "README.md", "data/model/README.md", "data/model/retro.json")
+
+
+def upstream_files(root: Path) -> list[Path]:
+    files = [p for d in UPSTREAM_DIRS for p in (root / d).rglob("*")
+             if p.is_file() and "__pycache__" not in p.parts]
+    return sorted(files + [root / rel for rel in UPSTREAM_FILES])
 
 
 def digest(path: Path) -> str:
@@ -47,7 +56,7 @@ def main() -> None:
     if not head.startswith(COMMIT):
         raise SystemExit(f"Upstream checkout is at {head}, expected {COMMIT}")
     files, diff = {}, []
-    for path in sorted(p for p in VENDOR.rglob("*") if p.is_file() and p.name not in SKIP and "__pycache__" not in p.parts):
+    for path in upstream_files(VENDOR):
         rel = path.relative_to(VENDOR).as_posix()
         upstream = args.upstream / rel
         entry = {

@@ -189,8 +189,10 @@ yang tidak menyimpan identitas generator/decoding lengkap.
 ## Persyaratan RTX 5080 (RETRO/PipeRAG upstream)
 
 RETRO/PipeRAG dijalankan dari kode upstream `amazon-science/piperag@b6eb158`
-yang di-vendor apa adanya di `third_party/piperag/` (patch minimal tercatat di
-`third_party/piperag/PATCHES.md`). Kode itu berjalan di image Docker
+yang di-copy apa adanya ke `src/rag_benchmark/techniques/piperag/` (`src/`, `qa/`,
+`inference/`, `data/model/`). Patch minimal tercatat di
+`src/rag_benchmark/techniques/piperag/PATCHES.md`, tanpa komentar tambahan di kode
+upstream. Kode itu berjalan di image Docker
 `piperag` (`docker/Dockerfile.piperag`) dengan Python 3.10, `torch 2.13.0+cu132`
 (`sm_120`), `transformers 4.21.0` seperti upstream, `pytorch-lightning 1.9.5`,
 dan `onnxruntime-gpu 1.27`. Host benchmark tidak lagi memerlukan ONNX Runtime
@@ -205,13 +207,21 @@ docker compose build piperag
 
 ## 1. Menyiapkan checkpoint RETRO di VPS
 
-Weights tidak diunduh otomatis oleh repository dan direktori `models/` diabaikan
-Git. RETRO dan PipeRAG harus memakai **file checkpoint yang sama**:
+Sesuai instruksi upstream (`data/model/README.md`), checkpoint RETRO ditaruh di
+folder `data/model` milik PipeRAG. Di repository ini folder itu adalah:
 
-- checkpoint: `models/model.ckpt`
-- konfigurasi: `models/retro.json`
-- sumber resmi: RETRO commit
-  [`6945cdd`](https://github.com/TobiasNorlund/retro/tree/6945cdd53f6472eaad78842c3b9a4a729f677acd)
+```bash
+MODEL_DIR=src/rag_benchmark/techniques/piperag/data/model
+```
+
+Weights tidak diunduh otomatis. Git dan Docker mengabaikan semua berkas di folder
+itu kecuali `README.md` dan `retro.json` upstream. RETRO dan PipeRAG memakai
+**file checkpoint yang sama**:
+
+- checkpoint: `$MODEL_DIR/model.ckpt`
+- konfigurasi: `$MODEL_DIR/retro.json` (sudah ada dari upstream; isinya sama
+  dengan `retro.json` di RETRO commit
+  [`6945cdd`](https://github.com/TobiasNorlund/retro/tree/6945cdd53f6472eaad78842c3b9a4a729f677acd))
 - Google Drive file ID: `1R53kuW_6uWDCXamQy2AghgeseaIPsAcB`
 
 Arsip upstream berukuran sekitar 6,90 GB. Siapkan sedikitnya 20 GB ruang kosong
@@ -219,7 +229,6 @@ untuk menampung arsip dan hasil ekstraksi secara bersamaan:
 
 ```bash
 df -h .
-mkdir -p models
 ```
 
 ### Mengunduh checkpoint
@@ -229,17 +238,15 @@ langsung dapat menyimpan HTML alih-alih ZIP. Gunakan `gdown`; `uvx` menjalankann
 tanpa menambah dependency ke project:
 
 ```bash
-uvx --from gdown gdown --continue \
-  '1R53kuW_6uWDCXamQy2AghgeseaIPsAcB' \
-  --output models/retro-upstream.zip
+uvx --from gdown gdown --continue   '1R53kuW_6uWDCXamQy2AghgeseaIPsAcB'   --output "$MODEL_DIR/retro-upstream.zip"
 ```
 
 Opsi `--continue` memungkinkan command yang sama dijalankan lagi setelah koneksi
 VPS terputus. Jangan lanjut ke ekstraksi sebelum ZIP lolos pemeriksaan:
 
 ```bash
-unzip -t models/retro-upstream.zip
-unzip -Z1 models/retro-upstream.zip | grep -E '(^|/)model\.ckpt$'
+unzip -t "$MODEL_DIR/retro-upstream.zip"
+unzip -Z1 "$MODEL_DIR/retro-upstream.zip" | grep -E '(^|/)model\.ckpt$'
 ```
 
 Ekstrak hanya checkpoint, terlepas dari apakah ZIP menyimpannya di root atau di
@@ -249,7 +256,7 @@ subdirektori:
 set -euo pipefail
 
 CHECKPOINT_MEMBER="$(
-  unzip -Z1 models/retro-upstream.zip |
+  unzip -Z1 "$MODEL_DIR/retro-upstream.zip" |
     awk -F/ '$NF == "model.ckpt" && !found { print; found = 1 }'
 )"
 
@@ -258,9 +265,8 @@ if [ -z "$CHECKPOINT_MEMBER" ]; then
   exit 1
 fi
 
-unzip -p models/retro-upstream.zip "$CHECKPOINT_MEMBER" \
-  > models/model.ckpt.partial
-mv models/model.ckpt.partial models/model.ckpt
+unzip -p "$MODEL_DIR/retro-upstream.zip" "$CHECKPOINT_MEMBER"   > "$MODEL_DIR/model.ckpt.partial"
+mv "$MODEL_DIR/model.ckpt.partial" "$MODEL_DIR/model.ckpt"
 ```
 
 Jika `uvx` tidak tersedia, instal `gdown` ke virtual environment sementara:
@@ -268,28 +274,17 @@ Jika `uvx` tidak tersedia, instal `gdown` ke virtual environment sementara:
 ```bash
 python3 -m venv /tmp/retro-download-venv
 /tmp/retro-download-venv/bin/pip install 'gdown>=5,<6'
-/tmp/retro-download-venv/bin/gdown --continue \
-  '1R53kuW_6uWDCXamQy2AghgeseaIPsAcB' \
-  --output models/retro-upstream.zip
+/tmp/retro-download-venv/bin/gdown --continue   '1R53kuW_6uWDCXamQy2AghgeseaIPsAcB'   --output "$MODEL_DIR/retro-upstream.zip"
 ```
 
-### Mengunduh konfigurasi dengan `curl`
+### Memeriksa konfigurasi
 
-Ambil `retro.json` langsung dari commit RETRO yang dikunci, bukan dari branch
-`main` yang dapat berubah:
+`retro.json` tidak perlu diunduh. Periksa saja bahwa isinya masih sama dengan
+RETRO commit `6945cdd`:
 
 ```bash
-curl --fail --location --show-error \
-  --retry 5 --retry-all-errors \
-  'https://raw.githubusercontent.com/TobiasNorlund/retro/6945cdd53f6472eaad78842c3b9a4a729f677acd/data/model/retro.json' \
-  --output models/retro.json.partial
-
-printf '%s  %s\n' \
-  '09e396f61b2e04d31d278d853504433a73beebac0bdcb5c7ee1626104cba3269' \
-  'models/retro.json.partial' | sha256sum --check
-
-mv models/retro.json.partial models/retro.json
-python3 -m json.tool models/retro.json >/dev/null
+tr -d '' < "$MODEL_DIR/retro.json" | sha256sum
+# hasil yang benar: 09e396f61b2e04d31d278d853504433a73beebac0bdcb5c7ee1626104cba3269
 ```
 
 Upstream tidak menerbitkan checksum checkpoint di README-nya. Setelah unduhan
@@ -297,31 +292,30 @@ pertama yang sukses, simpan hash lokal bersama hasil eksperimen agar file yang
 sama dapat diverifikasi pada VPS atau run berikutnya:
 
 ```bash
-test -s models/model.ckpt
-test -s models/retro.json
-sha256sum models/model.ckpt models/retro.json | tee models/SHA256SUMS.local
-sha256sum --check models/SHA256SUMS.local
+test -s "$MODEL_DIR/model.ckpt"
+sha256sum "$MODEL_DIR/model.ckpt" | tee "$MODEL_DIR/SHA256SUMS.local"
+sha256sum --check "$MODEL_DIR/SHA256SUMS.local"
 ```
 
-`models/SHA256SUMS.local` juga diabaikan Git karena berada di `models/`. Salin
+`SHA256SUMS.local` juga diabaikan Git karena berada di folder model. Salin
 hash-nya ke penyimpanan hasil/metadata yang persisten. Manifest benchmark akan
 merekam SHA-256 checkpoint yang benar-benar dipakai.
 
 Setelah hash tersimpan, arsip 6,90 GB boleh dihapus untuk menghemat ruang:
 
 ```bash
-rm -- models/retro-upstream.zip
+rm -- "$MODEL_DIR/retro-upstream.zip"
 ```
 
 Verifikasi berkas sebelum menjalankan benchmark:
 
 ```bash
-ls -lh models/model.ckpt models/retro.json
+ls -lh "$MODEL_DIR/model.ckpt" "$MODEL_DIR/retro.json"
 ```
 
-`retro.model_dir` di YAML (default `../../models` relatif terhadap
-`configs/experiments/`) di-mount read-only ke `$WORKSPACE/data/model`, lokasi
-yang di-hard-code upstream (`evaluation_perplexity_all.py`).
+`retro.model_dir` di YAML (default folder di atas) di-mount read-only ke
+`$WORKSPACE/data/model`, lokasi yang di-hard-code upstream
+(`evaluation_perplexity_all.py`).
 
 ## 2. Setup dan doctor
 
@@ -337,7 +331,8 @@ uv run --no-sync python -m rag_benchmark doctor --config configs/experiments/its
 
 `doctor` menjalankan container `piperag` dan memeriksa CUDA, `sm_120`,
 provider ONNX CUDA, versi `transformers 4.21.x`, keberadaan checkpoint,
-kecocokan berkas vendor dengan `third_party/piperag/PROVENANCE.json`, dan
+kecocokan berkas upstream dengan
+`src/rag_benchmark/techniques/piperag/PROVENANCE.json`, dan
 berkas index pada manifest.
 
 ## 3. Alur upstream yang dijalankan

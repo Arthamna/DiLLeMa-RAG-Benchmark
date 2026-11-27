@@ -11,7 +11,7 @@ class TechniqueSpec:
 
 TECHNIQUES = {
     "dillema": TechniqueSpec("dillema", "rag_benchmark.techniques.dillema.pipeline:RAGPipeline"),
-    "retro": TechniqueSpec("retro", "rag_benchmark.techniques.retro.pipeline:RetroPipeline"),
+    "retro": TechniqueSpec("retro", "rag_benchmark.techniques.piperag.pipeline:RetroPipeline"),
     "piperag": TechniqueSpec("piperag", "rag_benchmark.techniques.piperag.pipeline:PipeRagPipeline"),
 }
 

@@ -3,7 +3,8 @@
 Upstream assumes one repository root (``$WORKSPACE``) that contains ``src/``,
 ``qa/``, ``inference/``, ``data/model/`` and ``data/datasets/``, and that every
 script runs from its own directory. The ``piperag`` image copies
-``third_party/piperag`` to ``/workspace``; each ``docker compose run`` adds these
+the upstream parts of ``techniques/piperag`` (``src/``, ``qa/``,
+``inference/``, ``data/model/retro.json``) to ``/workspace``; each ``docker compose run`` adds these
 bind mounts (see ``Workspace.mounts``):
 
 =====================================  =========================================
@@ -32,7 +33,7 @@ from pathlib import Path, PurePosixPath
 
 LOGGER = logging.getLogger(__name__)
 CONTAINER_WORKSPACE = PurePosixPath("/workspace")
-VENDOR_ROOT = Path(__file__).resolve().parents[4] / "third_party" / "piperag"
+VENDOR_ROOT = Path(__file__).resolve().parent
 
 
 @dataclass(frozen=True, slots=True)

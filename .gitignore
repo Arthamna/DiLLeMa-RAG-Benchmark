@@ -13,3 +13,10 @@
 *.egg-info/
 .env
 DEBUG.md
+# Tests stay on your machine. They are not part of the repository.
+/tests/
+# The RETRO checkpoint goes in this folder (upstream data/model/README.md).
+# Git keeps only the two upstream files.
+/src/rag_benchmark/techniques/piperag/data/model/*
+!/src/rag_benchmark/techniques/piperag/data/model/README.md
+!/src/rag_benchmark/techniques/piperag/data/model/retro.json

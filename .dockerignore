@@ -9,3 +9,7 @@ reference
 tests
 *.pyc
 .env
+# The benchmark mounts the RETRO checkpoint at run time, so it stays out of the build context.
+src/rag_benchmark/techniques/piperag/data/model/*
+!src/rag_benchmark/techniques/piperag/data/model/README.md
+!src/rag_benchmark/techniques/piperag/data/model/retro.json

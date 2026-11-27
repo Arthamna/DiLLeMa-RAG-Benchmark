@@ -80,13 +80,13 @@ def main_autoregressive(args):
     all_generated_answers = []
 
     # load json NQ-open.efficientqa.test.1.1.jsonl
-    f = open(args.input_file) # [DiLLeMa P1] was: open('NQ-open.efficientqa.test.1.1.jsonl')
+    f = open(args.input_file)
     for lid, line in enumerate(f):
         line_json = json.loads(line)	
 
         out_jsonl = {}
         out_jsonl["question"] = line_json["question"]
-        out_jsonl["answer_and_def_correct_predictions"] = line_json.get("answer_and_def_correct_predictions", []) # [DiLLeMa P1]
+        out_jsonl["answer_and_def_correct_predictions"] = line_json.get("answer_and_def_correct_predictions", [])
 
         prompt = line_json["question"]
         input_ids = tokenizer([prompt], add_special_tokens=False, return_tensors="pt")["input_ids"]
@@ -100,7 +100,6 @@ def main_autoregressive(args):
         suffix_ids = tokenizer(["\n Answer: "], add_special_tokens=False, return_tensors="pt")["input_ids"]
         suffix_ids = suffix_ids.to(device)
 
-        # [DiLLeMa P1] domain questions longer than the 64-token chunk: keep the last tokens (upstream asserts/crashes)
         max_question_len = 64 - len(prefix_ids[0]) - len(suffix_ids[0])
         if len(input_ids[0]) > max_question_len:
             input_ids = input_ids[:, -max_question_len:]
@@ -193,7 +192,7 @@ if __name__ == "__main__":
     parser.add_argument("--no-retriever", type=int, default=0)
     parser.add_argument("--out-file", type=Path, default="./generated_answers/generated_answers.jsonl")
     parser.add_argument("--target-total-lines", type=int, default=100)
-    parser.add_argument("--input-file", type=Path, default="NQ-open.efficientqa.test.1.1.jsonl") # [DiLLeMa P1]
+    parser.add_argument("--input-file", type=Path, default="NQ-open.efficientqa.test.1.1.jsonl")
 
 
     # performance model

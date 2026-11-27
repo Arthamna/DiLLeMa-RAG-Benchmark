@@ -1,8 +1,8 @@
 """Orchestrate the vendored upstream PipeRAG pipeline (src → qa → inference) on ITS/UniQA.
 
 All model, retrieval, decoding, perplexity and latency computation happens in
-the unmodified (or registered-patch) upstream scripts under
-``third_party/piperag``. This module only:
+the unmodified (or registered-patch) upstream scripts next to this
+module (``src/``, ``qa/``, ``inference/``). This module only:
 
 * exports domain documents/questions into upstream input formats,
 * invokes upstream scripts with upstream CLI flags,
@@ -33,7 +33,7 @@ from .reporting import write_pareto
 from .workspace import VENDOR_ROOT, Workspace
 
 LOGGER = logging.getLogger(__name__)
-UPSTREAM = {"piperag": "b6eb158", "retro": "6945cdd", "vendored": "third_party/piperag"}
+UPSTREAM = {"piperag": "b6eb158", "retro": "6945cdd", "vendored": "src/rag_benchmark/techniques/piperag"}
 MODEL_ARGS = ["--retro-config", "$WORKSPACE/data/model/retro.json", "--checkpoint", "$WORKSPACE/data/model/model.ckpt"]
 PERPLEXITY_TECHNIQUE = {
     "original": "retro", "no_retrieval": "retro", "one_retrieval": "retro",
@@ -54,7 +54,7 @@ def workspace(spec) -> Workspace:
         model_dir=spec.retro.model_dir,
         executor=spec.retro.executor,
         compose_service=spec.retro.compose_service,
-        compose_file=VENDOR_ROOT.parents[1] / "docker-compose.yml",
+        compose_file=VENDOR_ROOT.parents[3] / "docker-compose.yml",
     )
 
 

@@ -33,7 +33,7 @@ import retrieval_pb2_grpc
 from typing import Optional, List
 
 import sys
-import os # [DiLLeMa P4]
+import os
 sys.path.append('../src')
 from argparse import ArgumentError
 import json
@@ -96,7 +96,7 @@ class InferenceClient(object):
         retriever = DummyRetriever(
             num_neighbours=self.num_neighbours, 
             neighbour_len=self.config.chunk_size * (1 + self.num_continuation_chunks))
-        device = os.getenv('PIPERAG_BOOTSTRAP_DEVICE') or ('cuda' if torch.cuda.is_available() else 'cpu') # [DiLLeMa P4]
+        device = os.getenv('PIPERAG_BOOTSTRAP_DEVICE') or ('cuda' if torch.cuda.is_available() else 'cpu')
         model = RetroModelLMHeadLightningInference.load_from_checkpoint(str(self.checkpoint), config=self.config, retriever=retriever, device=device).eval()
         model.to(device) # move to GPU if available
 

@@ -28,20 +28,25 @@ generator:
       max_tokens: 128
 
 retro:
-  # Upstream PipeRAG (third_party/piperag @ b6eb158) runs in the `piperag` Compose service.
-  # model_dir holds model.ckpt + retro.json and is mounted at $WORKSPACE/data/model.
-  model_dir: ../../models
-  # Chunk shards, FAISS indexes, question/answer files and upstream outputs ($WORKSPACE/data/datasets).
+  # The `piperag` Compose service runs the upstream PipeRAG code in
+  # src/rag_benchmark/techniques/piperag (piperag @ b6eb158).
+  # model_dir holds model.ckpt and retro.json. The service mounts it at $WORKSPACE/data/model.
+  # Upstream data/model/README.md tells you to extract the RETRO checkpoint in this folder.
+  model_dir: ../../src/rag_benchmark/techniques/piperag/data/model
+  # data_dir holds chunk shards, FAISS indexes, question and answer files, and upstream outputs.
+  # The service mounts it at $WORKSPACE/data/datasets.
   data_dir: ../../artifacts/piperag
   executor: docker
-  # auto = IVF{nlist},PQ64 sized to the corpus (upstream index_factory naming); or any faiss string.
+  # auto makes IVF{nlist},PQ64 with nlist sized to the corpus (upstream index_factory names).
+  # You can also give any FAISS index_factory string.
   index_type: auto
   pq_m: 64
   nprobe: 16
-  # Upstream qa/ uses min_len = max_len = 64-token prompt + answer tokens (EOS suppressed).
+  # Upstream qa/ sets min_len and max_len to the 64-token prompt plus the answer tokens.
+  # EOS (end of sequence) is blocked until the answer reaches that length.
   max_new_tokens: 64
 piperag:
-  # null = keep each upstream script's own default for the performance model flags.
+  # null keeps the default of each upstream script for the performance model flags.
   extra_overhead_ms: null
   search_latency_budget_discount: null
   min_nprobe: null
@@ -53,7 +58,8 @@ paper_evaluation:
   perplexity_modes: [original, stale, stale_dynamic_nprobe]
   latency_modes: [fixed_nprobe, dynamic_nprobe]
   latency_runs: 5
-  # Label for upstream perf pickles; letters, digits, '_' and '.' only.
+  # server_name labels the upstream performance pickles. Use only letters, digits, '_' and '.'.
   server_name: local_gpu
-  # Caps upstream's perplexity batch size (64 x 1024 tokens) for 16 GB GPUs; null = upstream.
+  # This value caps the upstream perplexity batch size (64 x 1024 tokens) for 16 GB GPUs.
+  # null keeps the upstream batch size.
   max_eval_batch_size: 8

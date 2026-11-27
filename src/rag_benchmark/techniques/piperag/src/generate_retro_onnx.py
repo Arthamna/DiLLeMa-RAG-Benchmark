@@ -134,7 +134,7 @@ def main_autoregressive(args):
             }
         
         # https://pytorch.org/docs/2.1/onnx.html#torch.onnx.export
-        torch.onnx.export(model=encoder, args=(neighbour_ids, past_ca_hidden_states, past_ca_attention_mask), f=encoder_dir, export_params=True, verbose=True, dynamo=False, # [DiLLeMa P5a]
+        torch.onnx.export(model=encoder, args=(neighbour_ids, past_ca_hidden_states, past_ca_attention_mask), f=encoder_dir, export_params=True, verbose=True, dynamo=False,
             input_names=encoder_input_names, output_names=encoder_output_names, dynamic_axes=encoder_dynamic_axes)
         print("Encoder Model saved.")
 
@@ -165,7 +165,7 @@ def main_autoregressive(args):
 
         # https://pytorch.org/docs/2.1/onnx.html#torch.onnx.export
         past_ca_hidden_states = past_ca_hidden_states
-        torch.onnx.export(model=model, args=(input_ids, neighbour_hidden_states, neighbour_attention_mask, past_key_value, past_ca_hidden_states), f=decoder_dir, export_params=True, verbose=True, dynamo=False, # [DiLLeMa P5a]
+        torch.onnx.export(model=model, args=(input_ids, neighbour_hidden_states, neighbour_attention_mask, past_key_value, past_ca_hidden_states), f=decoder_dir, export_params=True, verbose=True, dynamo=False,
             input_names=decoder_input_names, output_names=decoder_output_names, dynamic_axes=decoder_dynamic_axes)
 
         # # ONNX does not support converting models larger than 2 GB.... https://github.com/gmalivenko/onnx-opcounter/issues/4

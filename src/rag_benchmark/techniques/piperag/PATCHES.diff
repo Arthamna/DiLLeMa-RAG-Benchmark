@@ -4,7 +4,7 @@
  from typing import Optional, List
  
  import sys
-+import os # [DiLLeMa P4]
++import os
  sys.path.append('../src')
  from argparse import ArgumentError
  import json
@@ -13,30 +13,13 @@
              num_neighbours=self.num_neighbours, 
              neighbour_len=self.config.chunk_size * (1 + self.num_continuation_chunks))
 -        device = 'cuda' if torch.cuda.is_available() else 'cpu'
-+        device = os.getenv('PIPERAG_BOOTSTRAP_DEVICE') or ('cuda' if torch.cuda.is_available() else 'cpu') # [DiLLeMa P4]
++        device = os.getenv('PIPERAG_BOOTSTRAP_DEVICE') or ('cuda' if torch.cuda.is_available() else 'cpu')
          model = RetroModelLMHeadLightningInference.load_from_checkpoint(str(self.checkpoint), config=self.config, retriever=retriever, device=device).eval()
          model.to(device) # move to GPU if available
  
 --- upstream/qa/faiss_retrieval.py
 +++ vendored/qa/faiss_retrieval.py
-@@ -0,0 +1,120 @@
-+"""
-+[DiLLeMa P2] RECONSTRUCTED FILE - not part of amazon-science/piperag@b6eb158.
-+
-+`qa/generate_answer_using_faiss.py` and `qa/generate_retro_original_using_faiss.py`
-+import `FaissRetriever` from `faiss_retrieval`, but upstream never committed that
-+module. This reconstruction composes only upstream code paths:
-+
-+  * index / spec loading and nprobe handling: `inference/faiss_server.py`
-+    (`FaissRetrievalService.__init__`, `set_nprobe`)
-+  * query embedding and neighbour token assembly, including the staleness
-+    trimming: `inference/faiss_server.py` (`FaissRetrievalService.Retrieve`)
-+  * per-chunk caching and query decoding: `src/retrieval.py`
-+    (`RetrieverWithCache`, `IndexServiceRetriever.get_neighbours_for_chunk`)
-+
-+No retrieval logic is introduced beyond those upstream sources.
-+"""
-+
+@@ -0,0 +1,99 @@
 +import json
 +from pathlib import Path
 +from typing import Optional
@@ -73,7 +56,6 @@
 +        self.staleness_offset = staleness_offset
 +        self.verbose = verbose
 +
-+        # faiss_server.FaissRetrievalService.__init__
 +        self.index = faiss.read_index(str(index_dir))
 +        self.set_nprobe(nprobe)
 +        if omp_threads is not None:
@@ -93,13 +75,11 @@
 +        self.tokenizer = get_tokenizer()
 +
 +    def set_nprobe(self, nprobe: Optional[int]):
-+        # faiss_server.FaissRetrievalService.set_nprobe
 +        if nprobe is not None:
 +            self.nprobe = nprobe
 +            self.index.nprobe = nprobe
 +
 +    def neighbour_tokens_from_ids(self, retrieved_chunk_indices):
-+        # faiss_server.FaissRetrievalService.Retrieve (token assembly + stale trimming)
 +        neighbour_size = self.chunk_size * (1 + self.num_continuation_chunks)
 +        neighbours = []
 +        for neighbour_chunk_idx in retrieved_chunk_indices:
@@ -125,7 +105,6 @@
 +        Returns:
 +         neighbours - [num neighbours, neighbour len]
 +        """
-+        # retrieval.IndexServiceRetriever.get_neighbours_for_chunk (query text)
 +        chunk_text = self.tokenizer.decode(chunk, skip_special_tokens=True)
 +        embedding = self.model_st.encode(
 +            [chunk_text],
@@ -147,45 +126,42 @@
  
      # load json NQ-open.efficientqa.test.1.1.jsonl
 -    f = open('NQ-open.efficientqa.test.1.1.jsonl') 
-+    f = open(args.input_file) # [DiLLeMa P1] was: open('NQ-open.efficientqa.test.1.1.jsonl')
++    f = open(args.input_file)
      for lid, line in enumerate(f):
          line_json = json.loads(line)	
  
          out_jsonl = {}
          out_jsonl["question"] = line_json["question"]
 -        out_jsonl["answer_and_def_correct_predictions"] = line_json["answer_and_def_correct_predictions"]
-+        out_jsonl["answer_and_def_correct_predictions"] = line_json.get("answer_and_def_correct_predictions", []) # [DiLLeMa P1]
++        out_jsonl["answer_and_def_correct_predictions"] = line_json.get("answer_and_def_correct_predictions", [])
  
          prompt = line_json["question"]
          input_ids = tokenizer([prompt], add_special_tokens=False, return_tensors="pt")["input_ids"]
-@@ -99,6 +99,11 @@
+@@ -99,6 +99,10 @@
          # Append "\nAnswer:" after the prompt
          suffix_ids = tokenizer(["\n Answer: "], add_special_tokens=False, return_tensors="pt")["input_ids"]
          suffix_ids = suffix_ids.to(device)
 +
-+        # [DiLLeMa P1] domain questions longer than the 64-token chunk: keep the last tokens (upstream asserts/crashes)
 +        max_question_len = 64 - len(prefix_ids[0]) - len(suffix_ids[0])
 +        if len(input_ids[0]) > max_question_len:
 +            input_ids = input_ids[:, -max_question_len:]
  
          # Append empty token in the middle to fill 64 tokens
          len_to_fill = 64 - len(input_ids[0]) - len(prefix_ids[0]) - len(suffix_ids[0])
-@@ -188,6 +193,7 @@
+@@ -188,6 +192,7 @@
      parser.add_argument("--no-retriever", type=int, default=0)
      parser.add_argument("--out-file", type=Path, default="./generated_answers/generated_answers.jsonl")
      parser.add_argument("--target-total-lines", type=int, default=100)
-+    parser.add_argument("--input-file", type=Path, default="NQ-open.efficientqa.test.1.1.jsonl") # [DiLLeMa P1]
++    parser.add_argument("--input-file", type=Path, default="NQ-open.efficientqa.test.1.1.jsonl")
  
  
      # performance model
 --- upstream/src/evaluation_perplexity_all.py
 +++ vendored/src/evaluation_perplexity_all.py
-@@ -142,7 +142,10 @@
- # merge inputs and outputs to a single schema
+@@ -143,6 +143,9 @@
  schema = {**schema_inputs, **schema_outputs} 
  
--def get_batch_size(retrieval_interval):
-+def get_batch_size(retrieval_interval): # [DiLLeMa P6] capped by PIPERAG_MAX_EVAL_BATCH_SIZE when set
+ def get_batch_size(retrieval_interval):
 +    return min(_upstream_batch_size(retrieval_interval), int(os.getenv("PIPERAG_MAX_EVAL_BATCH_SIZE") or 64))
 +
 +def _upstream_batch_size(retrieval_interval):
@@ -199,7 +175,7 @@
          
          # https://pytorch.org/docs/2.1/onnx.html#torch.onnx.export
 -        torch.onnx.export(model=encoder, args=(neighbour_ids, past_ca_hidden_states, past_ca_attention_mask), f=encoder_dir, export_params=True, verbose=True,
-+        torch.onnx.export(model=encoder, args=(neighbour_ids, past_ca_hidden_states, past_ca_attention_mask), f=encoder_dir, export_params=True, verbose=True, dynamo=False, # [DiLLeMa P5a]
++        torch.onnx.export(model=encoder, args=(neighbour_ids, past_ca_hidden_states, past_ca_attention_mask), f=encoder_dir, export_params=True, verbose=True, dynamo=False,
              input_names=encoder_input_names, output_names=encoder_output_names, dynamic_axes=encoder_dynamic_axes)
          print("Encoder Model saved.")
  
@@ -208,7 +184,7 @@
          # https://pytorch.org/docs/2.1/onnx.html#torch.onnx.export
          past_ca_hidden_states = past_ca_hidden_states
 -        torch.onnx.export(model=model, args=(input_ids, neighbour_hidden_states, neighbour_attention_mask, past_key_value, past_ca_hidden_states), f=decoder_dir, export_params=True, verbose=True,
-+        torch.onnx.export(model=model, args=(input_ids, neighbour_hidden_states, neighbour_attention_mask, past_key_value, past_ca_hidden_states), f=decoder_dir, export_params=True, verbose=True, dynamo=False, # [DiLLeMa P5a]
++        torch.onnx.export(model=model, args=(input_ids, neighbour_hidden_states, neighbour_attention_mask, past_key_value, past_ca_hidden_states), f=decoder_dir, export_params=True, verbose=True, dynamo=False,
              input_names=decoder_input_names, output_names=decoder_output_names, dynamic_axes=decoder_dynamic_axes)
  
          # # ONNX does not support converting models larger than 2 GB.... https://github.com/gmalivenko/onnx-opcounter/issues/4
@@ -219,11 +195,11 @@
          return ret
  
 -    def compute_bias(self, qlen, klen):
-+    def compute_bias(self, qlen, klen, query_offset=0): # [DiLLeMa P3]
++    def compute_bias(self, qlen, klen, query_offset=0):
          """ Compute binned relative position bias """
          context_position = torch.arange(qlen, dtype=torch.long,
                                          device=self.relative_attention_bias.weight.device)[:, None]
-+        context_position = context_position + query_offset # [DiLLeMa P3]
++        context_position = context_position + query_offset
          memory_position = torch.arange(klen, dtype=torch.long,
                                         device=self.relative_attention_bias.weight.device)[None, :]
          relative_position = memory_position - context_position # shape (qlen, klen)
@@ -233,17 +209,14 @@
      @torch.no_grad()
 -    def forward(self, qlen, klen):
 -        return self.compute_bias(qlen, klen)  # shape (num_heads, qlen, klen)
-+    def forward(self, qlen, klen, query_offset=0): # [DiLLeMa P3]
++    def forward(self, qlen, klen, query_offset=0):
 +        return self.compute_bias(qlen, klen, query_offset=query_offset)  # shape (num_heads, qlen, klen)
  
  
  class MultiHeadAttention(nn.Module):
-@@ -341,10 +342,13 @@
-                 klen=attention_scores.size(-1)
+@@ -342,9 +343,10 @@
              )
          else:
-+            # [DiLLeMa P3] upstream built the full klen x klen bias and sliced its last row;
-+            # the offset computes exactly that row in O(klen) memory.
              relative_position_bias = self.positional_bias(
 -                qlen=attention_scores.size(-1), # one query at a time, but set q length to k length
 -                klen=attention_scores.size(-1)
@@ -255,13 +228,13 @@
          attention_scores = attention_scores + relative_position_bias
  
          # Apply the attention mask (for padding etc.)
-@@ -596,8 +600,11 @@
+@@ -596,8 +598,11 @@
          # length = q.size(-2) # with k-v cache, q size is only 1, set length as k size
          length = k.size(-2)
  
 -        causal_mask = (1.0 - torch.tril(torch.ones((length, length), dtype=torch.uint8, device=attention_mask.device)).view(1, 1, length, length)) * -10000.0
 -        causal_mask = causal_mask.type(attention_mask.dtype)
-+        if use_cache: # [DiLLeMa P3] single newest query: no key is in its future
++        if use_cache:
 +            causal_mask = torch.zeros((1, 1, 1, length), dtype=attention_mask.dtype, device=attention_mask.device)
 +        else:
 +            causal_mask = (1.0 - torch.tril(torch.ones((length, length), dtype=torch.uint8, device=attention_mask.device)).view(1, 1, length, length)) * -10000.0

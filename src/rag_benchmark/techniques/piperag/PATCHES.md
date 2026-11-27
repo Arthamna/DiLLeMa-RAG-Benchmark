@@ -1,10 +1,23 @@
 # Vendored PipeRAG: registered patches
 
-Source: `amazon-science/piperag` at commit `b6eb158` (Apache-2.0). Every file in this
-directory is a byte copy of upstream except the ones listed here. Each file is listed
-in `PROVENANCE.json` with its upstream and vendored SHA-256. `tests/test_retro.py`
-fails if any file differs from that manifest. The full diff against upstream is in
-`PATCHES.diff`, and every patched line is tagged `[DiLLeMa Pn]`.
+Source: `amazon-science/piperag` at commit `b6eb158` (Apache-2.0). This folder holds
+two kinds of files:
+
+- Upstream files: `src/`, `qa/`, `inference/`, `data/model/README.md`,
+  `data/model/retro.json`, `README.md`, `LICENSE`, `NOTICE` and `ATTRIBUTION.txt`.
+  Each one is a byte copy of upstream, except the files in the table below.
+- DiLLeMa glue: `__init__.py`, `config.py`, `pipeline.py`, `runner.py`,
+  `workspace.py`, `indexing.py`, `reporting.py` and these records
+  (`PATCHES.md`, `PATCHES.diff`, `PROVENANCE.json`, `UPSTREAM_COMMIT`).
+
+The patches add no comments to the upstream code. This table and `PATCHES.diff`
+are the only description of each change. `PROVENANCE.json` lists the upstream
+and vendored SHA-256 of each upstream file. `tests/test_retro.py` and
+`rag-benchmark doctor` fail if a file differs from that manifest.
+
+The RETRO checkpoint goes in `data/model/`, as upstream `data/model/README.md`
+tells you. Git and Docker ignore every file in that folder except `README.md`
+and `retro.json`.
 
 The scripts still run the way upstream runs them. `$WORKSPACE` points at the
 directory that contains `src/`, `qa/`, `inference/` and `data/`, and every script
@@ -21,7 +34,7 @@ import was changed.
 | P6 | `src/evaluation_perplexity_all.py` | `PIPERAG_MAX_EVAL_BATCH_SIZE` caps upstream's batch size when set. Unset keeps the upstream values. | Batches of 64 × 1024 tokens do not fit on small GPUs. | No. Perplexity is a token-level `MeanMetric`, so batch size does not change it. |
 
 Library-version deviations (environment only, no code change) are listed in
-`docker/Dockerfile.piperag`: `torch 2.13+cu132` (needed for `sm_120`),
+`docker/Dockerfile.piperag` at the repository root: `torch 2.13+cu132` (needed for `sm_120`),
 `onnxruntime-gpu 1.27` (CUDA 13), and `pytorch-lightning 1.9.5` (1.7.x does not
 support torch 2.x). `transformers==4.21.0` stays pinned as in upstream, so
 `transformers.generation_utils.GenerationMixin` imports unchanged.

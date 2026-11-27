@@ -40,7 +40,7 @@
     },
     "inference/inference_client.py": {
       "upstream_sha256": "d129abeb002c5ed27fec6306be4cc335d172bba11f0a4fdbd9f1961433a74c6f",
-      "vendored_sha256": "a0ff5a976e09febaa3b96f979bac67680cf2b478d09d1ebd7dfd6d805012ca1b",
+      "vendored_sha256": "40048bab31d0edda6adabfe9ba512d4d0fcae689c1f2c240d4f3c3f1998c639e",
       "patches": [
         "P4"
       ]
@@ -112,7 +112,7 @@
     },
     "qa/faiss_retrieval.py": {
       "upstream_sha256": null,
-      "vendored_sha256": "d84989b2e96ac58604e0ea58962ab2bbf1ef6d0640cd4f7bd6e9e8db28b106b4",
+      "vendored_sha256": "68f1830ba86d3ed7ff6bb19d0373bd7a236d78f1b728273ac8e78b731929c2b1",
       "patches": [
         "P2"
       ]
@@ -124,7 +124,7 @@
     },
     "qa/generate_answer_using_faiss.py": {
       "upstream_sha256": "1b351fad74470f4484727f8e40a6fdccfcbf9da3096d32830ccf694373120895",
-      "vendored_sha256": "55a1d250416088040ec16ae843f9a19c7b2effc40a970db735aba6b4e798b315",
+      "vendored_sha256": "0dd23748cfce1066bd69ce96d0597270f883872090777071897ba257a6399707",
       "patches": [
         "P1"
       ]
@@ -196,7 +196,7 @@
     },
     "src/evaluation_perplexity_all.py": {
       "upstream_sha256": "a76d43695bc317e6adc22a807da36499f96069319a52eebb09d2385a4cd46328",
-      "vendored_sha256": "788af5cb1c8e8761023419648229144d704d3fbbc469450f8d13fa3d056f54b9",
+      "vendored_sha256": "1f59dc1d0aa0807175427e5d9221e322f4bcfceaa9c151a22787a715c07e98d2",
       "patches": [
         "P6"
       ]
@@ -213,7 +213,7 @@
     },
     "src/generate_retro_onnx.py": {
       "upstream_sha256": "2904cc88a15a3a2eb13b97d69a1c49638a099d859cb54735353a001e5ad8af02",
-      "vendored_sha256": "38df46908d59bd5a9f353d4dd044dfa3233584288d694040da9cf63c1e4b8957",
+      "vendored_sha256": "516d5c06a36d322ad7b7aa75c07211ee9457b239421af89e7c0135d553a96ccc",
       "patches": [
         "P5a"
       ]
@@ -230,7 +230,7 @@
     },
     "src/modeling_retro_inference.py": {
       "upstream_sha256": "3c2f3c6294c2c2c498d97f3422c71ed7b4b520fc02a7d3b1ae845b655b6aa655",
-      "vendored_sha256": "2314213540d2f981653fc58fe91033be381f9c5fcae81908d2b556c3a3be0925",
+      "vendored_sha256": "ecdc99f36a8279cf0a56a1c0216e3375d6fb24f17c0451d80250c1672c23197d",
       "patches": [
         "P3"
       ]

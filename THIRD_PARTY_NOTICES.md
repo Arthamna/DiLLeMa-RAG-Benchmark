@@ -11,11 +11,12 @@ are not redistributed by this repository.
 
 The RETRO/PipeRAG model, QA, perplexity, performance-model and latency code is
 vendored from [amazon-science/piperag](https://github.com/amazon-science/piperag),
-commit `b6eb158`, licensed under Apache License 2.0, under `third_party/piperag/`
-together with its `LICENSE`, `NOTICE` and `ATTRIBUTION.txt`. Modifications are
-limited to the patches listed in `third_party/piperag/PATCHES.md` (marked
-`[DiLLeMa Pn]` in the source); `qa/faiss_retrieval.py` is a reconstruction of a
-module upstream references but did not publish.
+commit `b6eb158`, licensed under Apache License 2.0, under `src/rag_benchmark/techniques/piperag/`
+together with its `LICENSE`, `NOTICE` and `ATTRIBUTION.txt`. The changes are
+limited to the patches listed in `src/rag_benchmark/techniques/piperag/PATCHES.md`. That file and
+`PATCHES.diff` are the notice of each changed file. The source files carry no
+added comments. `qa/faiss_retrieval.py` is a reconstruction of a module that
+upstream references but did not publish.
 
 PipeRAG citation: *PipeRAG: Fast Retrieval-Augmented Generation via Algorithm-
 System Co-design* (Amazon Science). No PipeRAG or RETRO checkpoint is included.
