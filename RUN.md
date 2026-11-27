@@ -269,5 +269,5 @@ echo "PID: $(cat artifacts/benchmarks/its.pid)"
 
 
 ```
-tail -n 100 -f artifacts/benchmarks/its-uniqa.log
+tail -n 100 -f artifacts/benchmarks/its.log
 ```

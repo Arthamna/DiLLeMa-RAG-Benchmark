@@ -39,16 +39,24 @@ ENV UV_HTTP_TIMEOUT=${UV_HTTP_TIMEOUT} UV_HTTP_RETRIES=${UV_HTTP_RETRIES} \
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --python "$VIRTUAL_ENV/bin/python" 'torch==2.13.0+cu132' --index-url https://download.pytorch.org/whl/cu132
 # transformers 4.21.0 needs tokenizers<0.13. tokenizers 0.12.1 has no wheel for
-# Python 3.11, so this step builds it from source with the Ubuntu Rust compiler.
-# Rust 1.73 and newer reject the old code with the invalid_reference_casting lint,
-# so RUSTFLAGS allows that lint. The step removes the compiler when it is done.
+# Python 3.11, so this step builds it from source.
+# The source package has no Cargo.lock, so cargo takes the newest compatible
+# crates. Some of them need Rust 1.85 or newer (edition 2024). Ubuntu 24.04 has
+# only Rust 1.75, so the step uses the toolchain from the official rust image.
+# The toolchain is a bind mount for this step only. It is not in the final image.
+# Newer Rust turns some old warnings into errors (for example
+# invalid_reference_casting). --cap-lints=warn keeps them as warnings.
+# The tokenizers library links to OpenSSL at run time, so libssl3 stays installed.
 RUN --mount=type=cache,target=/root/.cache/uv \
+    --mount=type=bind,from=rust:1.91-slim,source=/usr/local/cargo,target=/usr/local/cargo,rw \
+    --mount=type=bind,from=rust:1.91-slim,source=/usr/local/rustup,target=/usr/local/rustup,rw \
     apt-get update \
-    && apt-get install -y --no-install-recommends build-essential pkg-config rustc cargo \
-    && RUSTFLAGS="-A invalid_reference_casting" PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 \
+    && apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev libssl3 \
+    && CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup PATH="/usr/local/cargo/bin:$PATH" \
+        RUSTFLAGS="--cap-lints=warn" PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 \
         uv pip install --python "$VIRTUAL_ENV/bin/python" 'tokenizers==0.12.1' \
-    && apt-get purge -y --auto-remove build-essential pkg-config rustc cargo \
-    && rm -rf /var/lib/apt/lists/* /root/.cargo
+    && apt-get purge -y --auto-remove build-essential pkg-config libssl-dev \
+    && rm -rf /var/lib/apt/lists/*
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --python "$VIRTUAL_ENV/bin/python" \
         'tokenizers==0.12.1' 'numpy<2' 'transformers==4.21.0' "pytorch-lightning==${PL_VERSION}" 'torchmetrics==0.11.4' \
