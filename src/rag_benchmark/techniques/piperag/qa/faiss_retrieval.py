@@ -52,6 +52,9 @@ class FaissRetriever(RetrieverWithCache):
         self.model_st = SentenceTransformer("all-MiniLM-L6-v2")
         self.tokenizer = get_tokenizer()
 
+    def retrieve_neighbours(self, chunks: torch.LongTensor):
+        return super().retrieve_neighbours(chunks.cpu()).to(chunks.device)
+
     def set_nprobe(self, nprobe: Optional[int]):
         if nprobe is not None:
             self.nprobe = nprobe

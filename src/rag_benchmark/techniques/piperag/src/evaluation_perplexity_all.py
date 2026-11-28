@@ -199,6 +199,9 @@ def delete_entry(pickle_path, entry_dict, content_keys={"perplexity"}):
     assert set(entry_dict.keys()).issubset(set(schema.keys())), "entry_dict must be a subset of schema"
     assert set(schema_inputs.keys()).issubset(set(entry_dict.keys())), "entry_dict must contain all inputs in schema"
 
+    if not os.path.exists(pickle_path):
+        return
+
     results_df = read_data_from_pickle(pickle_path)
     written_results_df = pd.DataFrame(columns=results_df.columns)
     drop_count = 0

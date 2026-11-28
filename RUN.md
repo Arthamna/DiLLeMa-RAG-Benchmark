@@ -19,6 +19,28 @@ docker run --rm --gpus all nvidia/cuda:13.2.1-base-ubuntu24.04 nvidia-smi
 docker compose build piperag
 ```
 
+Build memeriksa checksum seluruh sumber upstream terhadap `PROVENANCE.json`
+dan mengimpor `PerformanceModel` dari direktori QA. `doctor` juga membandingkan
+file di image yang benar-benar dijalankan dengan manifest repository. Jika
+terjadi `ImportError: cannot import name 'PerformanceModel'`, bangun ulang image
+dan jalankan `doctor` sebelum mengulang evaluasi:
+
+```bash
+docker compose build piperag
+uv run --no-sync python -m rag_benchmark doctor --config configs/experiments/its.yaml
+set -a
+source .env
+set +a
+uv run --no-sync python -m rag_benchmark benchmark --config configs/experiments/its.yaml --stage evaluate --output artifacts/benchmarks/its
+```
+
+Stage `evaluate` memakai kembali indeks yang sudah dibangun. Hasilnya berada di
+`artifacts/benchmarks/its/{dillema,retro,piperag}/metrics.json`, dengan
+perbandingan di `leaderboard.csv` dan hasil perplexity/latency di `paper/`.
+Jika QA sudah selesai tetapi tahap paper gagal, gunakan `--stage paper` dengan
+config dan output yang sama untuk melanjutkan perplexity/latency tanpa mengulang
+generasi jawaban. Tahap ini memerlukan `metrics.json` setiap teknik terpilih.
+
 ## 1. Menyiapkan checkpoint RETRO di VPS
 
 Sesuai instruksi upstream (`data/model/README.md`), checkpoint RETRO ditaruh di

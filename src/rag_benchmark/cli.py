@@ -90,7 +90,7 @@ def build_parser() -> argparse.ArgumentParser:
     technique_compare.add_argument("--output", type=Path, required=True)
     benchmark = subparsers.add_parser("benchmark", help="Run the configured technique matrix")
     benchmark.add_argument("--config", type=Path, required=True)
-    benchmark.add_argument("--stage", choices=("index", "evaluate", "all"), required=True)
+    benchmark.add_argument("--stage", choices=("index", "evaluate", "paper", "all"), required=True)
     benchmark.add_argument("--output", type=Path, required=True)
     benchmark.add_argument("--techniques", help="Comma-separated subset of dillema,retro,piperag")
     benchmark.add_argument("-d", "--detach", action="store_true")

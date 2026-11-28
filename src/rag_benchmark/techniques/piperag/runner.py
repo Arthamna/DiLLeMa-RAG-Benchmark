@@ -601,9 +601,27 @@ DOCTOR_SCRIPT = (
 def doctor(spec) -> dict[str, Any]:
     ws = workspace(spec)
     assets = {name: (spec.retro.model_dir / name).is_file() for name in ("model.ckpt", "retro.json")}
+    expected = {
+        name: record["vendored_sha256"]
+        for name, record in json.loads((VENDOR_ROOT / "PROVENANCE.json").read_text())["files"].items()
+    }
+    source_check = (
+        "import hashlib, json; from pathlib import Path; "
+        f"expected = {expected!r}; "
+        "bad = [name for name, digest in expected.items() "
+        "if not Path(name).is_file() or "
+        "hashlib.sha256(Path(name).read_bytes().replace(b'\\r\\n', b'\\n')).hexdigest() != digest]; "
+        "print(json.dumps(bad))"
+    )
+    image_mismatched = json.loads(ws.run(ws.shell("python -c " + shlex.quote(source_check))).strip().splitlines()[-1])
     stdout = ws.run(ws.shell(DOCTOR_SCRIPT))
     environment = json.loads(stdout.strip().splitlines()[-1])
     problems = [f"missing {name} in {spec.retro.model_dir}" for name, ok in assets.items() if not ok]
+    if image_mismatched:
+        problems.append(
+            f"PipeRAG image sources differ from PROVENANCE.json: {image_mismatched}; "
+            "rebuild with docker compose build piperag"
+        )
     if not environment.get("cuda"):
         problems.append("CUDA is unavailable inside the piperag container")
     capability = environment.get("capability")
@@ -631,6 +649,7 @@ def doctor(spec) -> dict[str, Any]:
         "assets": assets,
         "index_validation": index,
         "vendor": provenance,
+        "image_vendor_mismatched": image_mismatched,
     }
 
 

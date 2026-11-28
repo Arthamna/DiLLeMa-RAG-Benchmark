@@ -19,7 +19,7 @@
  
 --- upstream/qa/faiss_retrieval.py
 +++ vendored/qa/faiss_retrieval.py
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,102 @@
 +import json
 +from pathlib import Path
 +from typing import Optional
@@ -73,6 +73,9 @@
 +        ])
 +        self.model_st = SentenceTransformer("all-MiniLM-L6-v2")
 +        self.tokenizer = get_tokenizer()
++
++    def retrieve_neighbours(self, chunks: torch.LongTensor):
++        return super().retrieve_neighbours(chunks.cpu()).to(chunks.device)
 +
 +    def set_nprobe(self, nprobe: Optional[int]):
 +        if nprobe is not None:
@@ -158,16 +161,14 @@
      # performance model
 --- upstream/src/evaluation_perplexity_all.py
 +++ vendored/src/evaluation_perplexity_all.py
-@@ -143,6 +143,9 @@
- schema = {**schema_inputs, **schema_outputs} 
- 
- def get_batch_size(retrieval_interval):
+@@ -145,0 +146,3 @@
 +    return min(_upstream_batch_size(retrieval_interval), int(os.getenv("PIPERAG_MAX_EVAL_BATCH_SIZE") or 64))
 +
 +def _upstream_batch_size(retrieval_interval):
-     # based on NVIDIA A100 40GB
-     if retrieval_interval >= 64:
-         return 64
+@@ -197,0 +201,3 @@
++
++    if not os.path.exists(pickle_path):
++        return
 --- upstream/src/generate_retro_onnx.py
 +++ vendored/src/generate_retro_onnx.py
 @@ -134,7 +134,7 @@
@@ -242,3 +243,9 @@
          attention_mask = attention_mask + causal_mask
  
          # Multi-head attention
+--- upstream/inference/evaluate_rag_performance.py
++++ vendored/inference/evaluate_rag_performance.py
+@@ -114,0 +115,3 @@
++
++    if not os.path.exists(pickle_path):
++        return

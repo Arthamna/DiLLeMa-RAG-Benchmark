@@ -17,8 +17,9 @@ di-copy apa adanya ke `src/rag_benchmark/techniques/piperag/` (alur asli `src �
 Folder yang sama berisi glue DiLLeMa untuk RETRO dan PipeRAG (`runner.py`,
 `config.py`, dan lain-lain), dan checkpoint RETRO di `data/model/`.
 Hanya patch minimal yang tercatat di
-[`PATCHES.md`](src/rag_benchmark/techniques/piperag/PATCHES.md) (P1–P6) yang
-diterapkan, untuk dua tujuan: input domain ITS/UniQA, dan muat di GPU 16 GB.
+[`PATCHES.md`](src/rag_benchmark/techniques/piperag/PATCHES.md) (P1–P7) yang
+diterapkan untuk input domain ITS/UniQA, penggunaan GPU 16 GB, serta perbaikan
+runtime retrieval dan inisialisasi hasil evaluasi.
 Patch itu tidak menambah komentar di kode upstream.
 `PROVENANCE.json` menyimpan SHA-256 upstream dan vendor setiap file; tes dan
 `doctor` gagal jika ada perubahan yang tidak terdaftar.
@@ -52,6 +53,8 @@ uv run --no-sync python -m rag_benchmark benchmark   --config configs/experiment
 Stage `index` menjalankan script index upstream per koleksi. Stage `evaluate`
 menjalankan QA upstream, lalu perplexity, profil performa, dan latency upstream
 untuk Pareto. Lihat [RUN.md](RUN.md) untuk detail dan batas memori GPU.
+Gunakan stage `paper` untuk melanjutkan perplexity/latency ketika hasil QA
+seluruh teknik terpilih sudah tersedia di direktori output yang sama.
 
 ## Output
 

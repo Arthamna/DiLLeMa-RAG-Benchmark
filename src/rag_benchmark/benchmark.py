@@ -234,9 +234,15 @@ def _run_benchmark_locked(spec: ExperimentSpec, stage: str, output: Path) -> dic
             release_cuda_memory("DiLLeMa indexing phase")
         if remote:
             result["index"]["retro_piperag"] = index_retro(spec, bundle)
-    if stage in {"evaluate", "all"}:
+    if stage in {"evaluate", "paper", "all"}:
         reports: dict[str, dict] = {}
-        if "dillema" in selected:
+        if stage == "paper":
+            for technique in spec.techniques:
+                metrics = output / technique / "metrics.json"
+                if not metrics.is_file():
+                    raise FileNotFoundError(f"Missing QA results for {technique}; run --stage evaluate first: {metrics}")
+                reports[technique] = json.loads(metrics.read_text(encoding="utf-8"))
+        elif "dillema" in selected:
             evaluate_dillema(
                 "dillema", spec.dataset, _dillema_index_root(spec), output / "dillema",
                 spec.source, runtime_factory=spec.generator.runtime,
@@ -249,10 +255,12 @@ def _run_benchmark_locked(spec: ExperimentSpec, stage: str, output: Path) -> dic
         if remote:
             # Upstream PipeRAG scripts run as short-lived container processes, so no
             # GPU state stays resident between phases.
-            reports.update(evaluate_retro(spec, bundle, output, remote))
-            result["paper"] = run_paper_evaluation(spec, bundle, output, remote)
+            if stage != "paper":
+                reports.update(evaluate_retro(spec, bundle, output, remote))
         _write_leaderboard(output, reports)
         result["reports"] = reports
+        if remote:
+            result["paper"] = run_paper_evaluation(spec, bundle, output, remote)
     manifest = {
         "schema_version": 3, "created_at": _now(), "stage": stage,
         "experiment_fingerprint": spec.fingerprint(), "corpus_fingerprint": corpus_fingerprint,

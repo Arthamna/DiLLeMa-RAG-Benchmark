@@ -67,14 +67,17 @@ ENV WORKSPACE=/workspace PYTHONUNBUFFERED=1 TOKENIZERS_PARALLELISM=false
 # Copy only the upstream parts. The DiLLeMa glue modules stay out of $WORKSPACE.
 # The benchmark mounts the RETRO checkpoint folder at run time.
 ARG PIPERAG=src/rag_benchmark/techniques/piperag
-COPY ${PIPERAG}/src /workspace/src
-COPY ${PIPERAG}/qa /workspace/qa
-COPY ${PIPERAG}/inference /workspace/inference
+COPY ${PIPERAG}/src /workspace/src/
+COPY ${PIPERAG}/qa /workspace/qa/
+COPY ${PIPERAG}/inference /workspace/inference/
 COPY ${PIPERAG}/data/model/retro.json ${PIPERAG}/data/model/README.md /workspace/data/model/
 COPY ${PIPERAG}/LICENSE ${PIPERAG}/NOTICE ${PIPERAG}/README.md ${PIPERAG}/ATTRIBUTION.txt /workspace/
 WORKDIR /workspace
+COPY ${PIPERAG}/PROVENANCE.json /workspace/PROVENANCE.json
+COPY scripts/verify_piperag_sources.py /workspace/verify_piperag_sources.py
 RUN mkdir -p /workspace/data/datasets /workspace/plots /workspace/inference/performance \
         /workspace/src/onnx_retro_encoder /workspace/src/onnx_retro_decoder \
-    && cd /workspace/qa && python -c "import sys; sys.path.append('../src'); import faiss_retrieval, train_retro, modeling_retro" \
-    && cd /workspace/inference && python -c "import sys; sys.path.append('../src'); import inference_client, faiss_server, performance_model"
+    && python verify_piperag_sources.py \
+    && cd /workspace/qa && python -c "import sys; sys.path.append('../src'); from dataset_retro import ChunkedSequenceDataset; from performance_model import PerformanceModel; import faiss_retrieval, train_retro, modeling_retro" \
+    && cd /workspace/inference && python -c "import sys; sys.path.append('../src'); import inference_client, faiss_server; from performance_model import PerformanceModel"
 CMD ["bash"]

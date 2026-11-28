@@ -105,7 +105,8 @@ class LocalLLM:
     def generate_prompt(self, prompt: str) -> str:
         tokens = self.tokenize(prompt).to(self.device)
         outputs = self.model.generate(
-            **tokens, do_sample=False, max_new_tokens=self.config.max_new_tokens,
+            **tokens, do_sample=False, temperature=1.0, top_p=1.0, top_k=50,
+            max_new_tokens=self.config.max_new_tokens,
             pad_token_id=self.tokenizer.pad_token_id,
         )
         return self._decode_new_tokens(outputs, int(tokens.input_ids.shape[1]))
