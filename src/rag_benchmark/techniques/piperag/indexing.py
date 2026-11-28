@@ -41,6 +41,12 @@ def deterministic_holdout(
     return train, holdout
 
 
+def ordered_documents(documents: list[DocumentRecord]) -> list[DocumentRecord]:
+    """Documents in upstream sequence order: line ``i`` of ``docs.jsonl`` is sequence ``i``."""
+
+    return sorted((item for item in documents if item.text.strip()), key=lambda item: item.id)
+
+
 def write_documents_jsonl(path: Path, documents: list[DocumentRecord]) -> list[str]:
     """Write ``{"text": ...}`` lines (upstream ``tokenize_and_chunk.py`` input).
 
@@ -48,7 +54,7 @@ def write_documents_jsonl(path: Path, documents: list[DocumentRecord]) -> list[s
     """
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    ordered = sorted((item for item in documents if item.text.strip()), key=lambda item: item.id)
+    ordered = ordered_documents(documents)
     with path.open("w", encoding="utf-8") as handle:
         for document in ordered:
             handle.write(json.dumps({"text": document.text}, ensure_ascii=False) + "\n")

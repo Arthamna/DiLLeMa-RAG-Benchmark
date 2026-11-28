@@ -1,3 +1,15 @@
+--- upstream/inference/evaluate_rag_performance.py
++++ vendored/inference/evaluate_rag_performance.py
+@@ -112,6 +112,9 @@
+     """
+     assert set(entry_dict.keys()).issubset(set(schema.keys())), "entry_dict must be a subset of schema"
+     assert set(schema_inputs.keys()).issubset(set(entry_dict.keys())), "entry_dict must contain all inputs in schema"
++
++    if not os.path.exists(pickle_path):
++        return
+ 
+     results_df = read_data_from_pickle(pickle_path)
+     written_results_df = pd.DataFrame(columns=results_df.columns)
 --- upstream/inference/inference_client.py
 +++ vendored/inference/inference_client.py
 @@ -33,6 +33,7 @@
@@ -140,7 +152,7 @@
  
          prompt = line_json["question"]
          input_ids = tokenizer([prompt], add_special_tokens=False, return_tensors="pt")["input_ids"]
-@@ -99,6 +99,10 @@
+@@ -99,11 +99,27 @@
          # Append "\nAnswer:" after the prompt
          suffix_ids = tokenizer(["\n Answer: "], add_special_tokens=False, return_tensors="pt")["input_ids"]
          suffix_ids = suffix_ids.to(device)
@@ -151,24 +163,54 @@
  
          # Append empty token in the middle to fill 64 tokens
          len_to_fill = 64 - len(input_ids[0]) - len(prefix_ids[0]) - len(suffix_ids[0])
-@@ -188,6 +192,7 @@
+         input_ids = torch.cat([torch.zeros((1, len_to_fill), dtype=torch.int64, device=device), prefix_ids, input_ids, suffix_ids], dim=1)
+         assert len(input_ids[0]) == 64
++
++        if args.export_neighbours > 0 and not args.no_retriever:
++            retrieval_query = tokenizer.decode(input_ids[0], skip_special_tokens=True)
++            retrieval_embedding = retriever.model_st.encode(
++                [retrieval_query],
++                convert_to_numpy=True,
++                output_value="sentence_embedding",
++                normalize_embeddings=True
++            )
++            retrieved_distances, retrieved_chunk_ids = retriever.index.search(retrieval_embedding, args.export_neighbours)
++            out_jsonl["retrieved_chunk_ids"] = [int(item) for item in retrieved_chunk_ids[0]]
++            out_jsonl["retrieved_distances"] = [float(item) for item in retrieved_distances[0]]
+ 
+ 
+         print("Input sequence:")
+@@ -188,6 +204,8 @@
      parser.add_argument("--no-retriever", type=int, default=0)
      parser.add_argument("--out-file", type=Path, default="./generated_answers/generated_answers.jsonl")
      parser.add_argument("--target-total-lines", type=int, default=100)
 +    parser.add_argument("--input-file", type=Path, default="NQ-open.efficientqa.test.1.1.jsonl")
++    parser.add_argument("--export-neighbours", type=int, default=0)
  
  
      # performance model
 --- upstream/src/evaluation_perplexity_all.py
 +++ vendored/src/evaluation_perplexity_all.py
-@@ -145,0 +146,3 @@
+@@ -143,6 +143,9 @@
+ schema = {**schema_inputs, **schema_outputs} 
+ 
+ def get_batch_size(retrieval_interval):
 +    return min(_upstream_batch_size(retrieval_interval), int(os.getenv("PIPERAG_MAX_EVAL_BATCH_SIZE") or 64))
 +
 +def _upstream_batch_size(retrieval_interval):
-@@ -197,0 +201,3 @@
+     # based on NVIDIA A100 40GB
+     if retrieval_interval >= 64:
+         return 64
+@@ -195,6 +198,9 @@
+     """
+     assert set(entry_dict.keys()).issubset(set(schema.keys())), "entry_dict must be a subset of schema"
+     assert set(schema_inputs.keys()).issubset(set(entry_dict.keys())), "entry_dict must contain all inputs in schema"
 +
 +    if not os.path.exists(pickle_path):
 +        return
+ 
+     results_df = read_data_from_pickle(pickle_path)
+     written_results_df = pd.DataFrame(columns=results_df.columns)
 --- upstream/src/generate_retro_onnx.py
 +++ vendored/src/generate_retro_onnx.py
 @@ -134,7 +134,7 @@
@@ -243,9 +285,3 @@
          attention_mask = attention_mask + causal_mask
  
          # Multi-head attention
---- upstream/inference/evaluate_rag_performance.py
-+++ vendored/inference/evaluate_rag_performance.py
-@@ -114,0 +115,3 @@
-+
-+    if not os.path.exists(pickle_path):
-+        return

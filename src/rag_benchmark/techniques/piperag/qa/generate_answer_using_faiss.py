@@ -109,6 +109,18 @@ def main_autoregressive(args):
         input_ids = torch.cat([torch.zeros((1, len_to_fill), dtype=torch.int64, device=device), prefix_ids, input_ids, suffix_ids], dim=1)
         assert len(input_ids[0]) == 64
 
+        if args.export_neighbours > 0 and not args.no_retriever:
+            retrieval_query = tokenizer.decode(input_ids[0], skip_special_tokens=True)
+            retrieval_embedding = retriever.model_st.encode(
+                [retrieval_query],
+                convert_to_numpy=True,
+                output_value="sentence_embedding",
+                normalize_embeddings=True
+            )
+            retrieved_distances, retrieved_chunk_ids = retriever.index.search(retrieval_embedding, args.export_neighbours)
+            out_jsonl["retrieved_chunk_ids"] = [int(item) for item in retrieved_chunk_ids[0]]
+            out_jsonl["retrieved_distances"] = [float(item) for item in retrieved_distances[0]]
+
 
         print("Input sequence:")
         print(tokenizer.decode(input_ids[0]))
@@ -193,6 +205,7 @@ if __name__ == "__main__":
     parser.add_argument("--out-file", type=Path, default="./generated_answers/generated_answers.jsonl")
     parser.add_argument("--target-total-lines", type=int, default=100)
     parser.add_argument("--input-file", type=Path, default="NQ-open.efficientqa.test.1.1.jsonl")
+    parser.add_argument("--export-neighbours", type=int, default=0)
 
 
     # performance model

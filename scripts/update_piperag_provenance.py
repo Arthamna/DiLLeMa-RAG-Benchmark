@@ -22,12 +22,13 @@ ROOT = Path(__file__).resolve().parents[1]
 VENDOR = ROOT / "src" / "rag_benchmark" / "techniques" / "piperag"
 COMMIT = "b6eb158"
 PATCHES = {
-    "qa/generate_answer_using_faiss.py": ["P1"],
+    "qa/generate_answer_using_faiss.py": ["P1", "P8"],
     "qa/faiss_retrieval.py": ["P2"],
     "src/modeling_retro_inference.py": ["P3"],
     "inference/inference_client.py": ["P4"],
     "src/generate_retro_onnx.py": ["P5a"],
-    "src/evaluation_perplexity_all.py": ["P6"],
+    "src/evaluation_perplexity_all.py": ["P6", "P7"],
+    "inference/evaluate_rag_performance.py": ["P7"],
 }
 UPSTREAM_DIRS = ("src", "qa", "inference")
 UPSTREAM_FILES = ("ATTRIBUTION.txt", "LICENSE", "NOTICE", "README.md", "data/model/README.md", "data/model/retro.json")

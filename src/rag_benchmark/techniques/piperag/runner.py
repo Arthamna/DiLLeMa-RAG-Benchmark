@@ -23,9 +23,10 @@ from ...shared.artifacts import _corpus_fingerprint, _languages, _now
 from ...shared.config import collection_name
 from ...shared.evaluation import evaluate_questions
 from ...shared.metrics import summarize, write_json, write_jsonl
+from ...shared.records import RetrievedEvidence
 from .config import UPSTREAM_CHUNK_SIZE, UPSTREAM_CONTINUATION_CHUNKS, UPSTREAM_NUM_NEIGHBOURS, auto_index_type, index_warnings
 from .indexing import (
-    deterministic_holdout, max_chunks_bound, populated_index_name, trained_index_name,
+    deterministic_holdout, max_chunks_bound, ordered_documents, populated_index_name, trained_index_name,
     write_documents_jsonl, write_eval_spec, write_index_spec,
 )
 from .pipeline import RetroPipeline
@@ -43,6 +44,10 @@ LATENCY_TECHNIQUE = {
     "fixed_nprobe": ("retro", "piperag"), "dynamic_nprobe": ("piperag",),
     "RETRO_no_retrieval": ("retro",), "RETRO_one_retrieval": ("retro",),
 }
+# Top-k chunk ids exported per question for recall@k/MRR/nDCG. The generator itself
+# still conditions on UPSTREAM_NUM_NEIGHBOURS (= paper k=2); the first k of this list
+# are exactly those neighbours (same index, nprobe, encoder and query chunk).
+EXPORT_NEIGHBOURS = 10
 TIME_PATTERN = re.compile(r"^Time elapsed: ([0-9.eE+-]+) ms$", re.MULTILINE)
 
 
@@ -226,6 +231,7 @@ def qa_command(spec, ws: Workspace, collection: str, variant: str, rel: Path, co
         "--min_len", str(spec.retro.total_length),
         "--max_len", str(spec.retro.total_length),
         "--use-stale", "1" if variant == "piperag" else "0",
+        "--export-neighbours", str(EXPORT_NEIGHBOURS),
         "--nprobe", str(spec.retro.nprobe),
         "--target-total-lines", str(count),
         "--input-file", f"{_ws(qa_rel)}/questions.jsonl",
@@ -236,7 +242,46 @@ def qa_command(spec, ws: Workspace, collection: str, variant: str, rel: Path, co
     return ws.shell("cd qa && " + _sh(argv))
 
 
-def _run_qa(spec, ws: Workspace, manifest: dict, questions, variant: str) -> tuple[dict, dict]:
+def _chunk_document_map(host_index_dir: Path, documents) -> tuple[Any, list]:
+    """Upstream ``chunk2seq.npy`` plus the documents in sequence order, checked against ``docs.jsonl``."""
+
+    import numpy as np
+
+    ordered = ordered_documents(documents)
+    lines = [json.loads(line)["text"] for line in
+             (host_index_dir / "docs.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+    if len(lines) != len(ordered) or any(text != doc.text for text, doc in zip(lines, ordered)):
+        raise ValueError(
+            f"{host_index_dir}/docs.jsonl does not match the current corpus; re-run --stage index"
+        )
+    return np.load(host_index_dir / "chunk2seq.npy", mmap_mode="r"), ordered
+
+
+def _evidence_from_chunks(row: dict, chunk2seq, ordered) -> list[RetrievedEvidence]:
+    evidence: list[RetrievedEvidence] = []
+    ids = row.get("retrieved_chunk_ids") or []
+    distances = row.get("retrieved_distances") or [None] * len(ids)
+    for rank, (chunk_id, distance) in enumerate(zip(ids, distances), 1):
+        chunk_id = int(chunk_id)
+        if chunk_id < 0 or chunk_id >= len(chunk2seq):
+            continue
+        document = ordered[int(chunk2seq[chunk_id])]
+        evidence.append(RetrievedEvidence(
+            source_id=document.id,
+            chunk_id=str(chunk_id),
+            text="",
+            rerank_score=-float(distance) if distance is not None else 0.0,
+            metadata={
+                "source_path": document.source_path,
+                "aliases": list(document.aliases),
+                "faiss_distance": distance,
+                "used_by_generator": rank <= UPSTREAM_NUM_NEIGHBOURS,
+            },
+        ))
+    return evidence
+
+
+def _run_qa(spec, ws: Workspace, manifest: dict, questions, variant: str, documents=None) -> tuple[dict, dict]:
     answers: dict[tuple[str, str], dict[str, Any]] = {}
     upstream_scores: dict[str, Any] = {}
     for collection, index in manifest["collections"].items():
@@ -255,13 +300,23 @@ def _run_qa(spec, ws: Workspace, manifest: dict, questions, variant: str) -> tup
         if len(rows) != len(unique):
             raise RuntimeError(f"Upstream wrote {len(rows)} answers for {len(unique)} questions ({collection}/{variant})")
         times = parse_generation_times(stdout)
+        chunk_map = None
+        if documents is not None:
+            # Same selection as run_index: the collection's indexed languages only.
+            languages = {language for language in _languages(spec.dataset)
+                         if collection_name(spec.dataset, language) == collection}
+            collection_documents = [item for item in documents if item.language in languages]
+            chunk_map = _chunk_document_map(ws.host_path(Path(index["path"])), collection_documents)
         for position, (text, row) in enumerate(zip(unique, rows)):
             if row.get("question") != text:
                 raise RuntimeError(f"Upstream answer order mismatch at line {position} ({collection}/{variant})")
             answers[(collection, text)] = {
                 "prediction": str(row.get("generated_answer") or ""),
-                "context": "[neighbours retrieved inside upstream RETRO generate(); not exported]",
+                "context": "[neighbours retrieved inside upstream RETRO generate(); chunk ids exported]",
+                "evidence": _evidence_from_chunks(row, *chunk_map) if chunk_map else [],
                 "diagnostics": {
+                    "generator_neighbours": UPSTREAM_NUM_NEIGHBOURS,
+                    "exported_neighbours": len(row.get("retrieved_chunk_ids") or []),
                     "engine": "upstream qa/generate_answer_using_faiss.py",
                     "upstream_generate_ms": times[position] if position < len(times) else None,
                     "use_stale": variant == "piperag",
@@ -352,7 +407,7 @@ def run_evaluate(spec, bundle, output: Path, variants: tuple[str, ...]) -> dict[
     hashes = model_hashes(spec.retro.model_dir)
     reports: dict[str, dict] = {}
     for variant in variants:
-        answers, upstream_scores = _run_qa(spec, ws, manifest, questions, variant)
+        answers, upstream_scores = _run_qa(spec, ws, manifest, questions, variant, bundle.documents)
         decoding = {
             "engine": "upstream RetroModelLMHeadLightning.generate", "do_sample": False, "num_beams": 1,
             "no_repeat_ngram_size": 3, "min_length": spec.retro.total_length,

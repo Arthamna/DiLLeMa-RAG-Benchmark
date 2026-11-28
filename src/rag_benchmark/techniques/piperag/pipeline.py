@@ -22,10 +22,10 @@ class RetroPipeline:
         value = self.answers[(collection, question)]
         return TechniqueResult(
             prediction=value["prediction"],
-            # Upstream retrieves inside RetroModelLMHead.generate and does not export
-            # the neighbours; the marker keeps the record from being classified "no_evidence".
+            # Neighbours are chosen inside RetroModelLMHead.generate; the runner rebuilds them
+            # from the exported Faiss chunk ids. The marker keeps the record out of "no_evidence".
             context=value["context"],
-            evidence=[],
+            evidence=list(value.get("evidence") or []),
             diagnostics=value["diagnostics"],
         )
 

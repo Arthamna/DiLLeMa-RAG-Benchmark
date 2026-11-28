@@ -126,9 +126,10 @@
     },
     "qa/generate_answer_using_faiss.py": {
       "upstream_sha256": "1b351fad74470f4484727f8e40a6fdccfcbf9da3096d32830ccf694373120895",
-      "vendored_sha256": "0dd23748cfce1066bd69ce96d0597270f883872090777071897ba257a6399707",
+      "vendored_sha256": "6ae57a755520777b6de76f55c84464377b2b118bd9fb8d7478bf3ba0706166a1",
       "patches": [
-        "P1"
+        "P1",
+        "P8"
       ]
     },
     "qa/generate_retro_original_using_faiss.py": {
