@@ -63,6 +63,8 @@ def evaluate_questions(
             except Exception as exc:  # failures remain in the BLEU denominator
                 status = "error"
                 error = f"{type(exc).__name__}: {exc}"
+        if "answer_in_corpus" in question.metadata:
+            diagnostics["answer_in_corpus"] = bool(question.metadata["answer_in_corpus"])
         relevant_ranks = _relevant_ranks(evidence, question.source_ids)
         if question.source_ids:
             diagnostics["relevant_ranks"] = relevant_ranks

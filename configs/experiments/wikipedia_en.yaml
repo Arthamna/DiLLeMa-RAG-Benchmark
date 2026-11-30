@@ -1,0 +1,78 @@
+# Perplexity on Wikipedia 20231101.en: db.jsonl is the retrieval database, eval.jsonl the evaluation texts.
+dataset: wikipedia_en
+task: lm
+source: ../../dataset/wikipedia-20231101-en
+index_root: ../../artifacts/indexes
+techniques: [dillema, retro, piperag]
+# DiLLeMa perplexity (task: lm). RETRO/PipeRAG use paper_evaluation below.
+lm_evaluation:
+  chunk_tokens: 64
+  max_tokens_per_doc: 1024
+  # Retrieved context is cut to this many generator tokens before the document prefix.
+  context_tokens: 512
+  # null scores every document in eval.jsonl.
+  max_documents: null
+  # retrieval, no_retrieval, or both.
+  modes: [retrieval, no_retrieval]
+
+evaluation:
+  split: test
+retrieval:
+  candidates: 40
+generator:
+  # Toggle generator DiLLeMa: gunakan "openai" untuk API atau "qwen" untuk model HF lokal.
+  active: qwen
+  profiles:
+    openai:
+      backend: openai-compatible
+      model_env: LLM_MODEL
+      base_url_env: LLM_BASE_URL
+      api_key_env: LLM_API_KEY
+      temperature: 0
+      max_tokens: 128
+    qwen:
+      backend: huggingface
+      # Harus berupa path absolut snapshot HF yang berisi config.json dan weights.
+      model_env: HF_MODEL_NAME
+      trust_remote_code: false
+      max_input_tokens: 4096
+      temperature: 0
+      max_tokens: 128
+
+retro:
+  # The `piperag` Compose service runs the upstream PipeRAG code in
+  # src/rag_benchmark/techniques/piperag (piperag @ b6eb158).
+  # model_dir holds model.ckpt and retro.json. The service mounts it at $WORKSPACE/data/model.
+  # Upstream data/model/README.md tells you to extract the RETRO checkpoint in this folder.
+  model_dir: ../../src/rag_benchmark/techniques/piperag/data/model
+  # data_dir holds chunk shards, FAISS indexes, question and answer files, and upstream outputs.
+  # The service mounts it at $WORKSPACE/data/datasets.
+  data_dir: ../../artifacts/piperag
+  executor: docker
+  # auto makes IVF{nlist},PQ64 with nlist sized to the corpus (upstream index_factory names).
+  # You can also give any FAISS index_factory string.
+  index_type: auto
+  pq_m: 64
+  nprobe: 16
+  # Upstream qa/ sets min_len and max_len to the 64-token prompt plus the answer tokens.
+  # EOS (end of sequence) is blocked until the answer reaches that length.
+  max_new_tokens: 64
+piperag:
+  # null keeps the default of each upstream script for the performance model flags.
+  extra_overhead_ms: null
+  search_latency_budget_discount: null
+  min_nprobe: null
+  max_nprobe: null
+paper_evaluation:
+  enabled: true
+  # Not used for task: lm. db.jsonl and eval.jsonl already split the data.
+  holdout_fraction: 0.10
+  seed: 42
+  perplexity_modes: [original, stale, stale_dynamic_nprobe]
+  latency_modes: [fixed_nprobe, dynamic_nprobe]
+  latency_runs: 5
+  # server_name labels the upstream performance pickles. Use only letters, digits, '_' and '.'.
+  server_name: local_gpu
+  # This value caps the upstream perplexity batch size (64 x 1024 tokens) for 16 GB GPUs.
+  # null keeps the upstream batch size.
+  max_eval_batch_size: 8

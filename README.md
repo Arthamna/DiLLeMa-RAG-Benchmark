@@ -56,6 +56,31 @@ untuk Pareto. Lihat [RUN.md](RUN.md) untuk detail dan batas memori GPU.
 Gunakan stage `paper` untuk melanjutkan perplexity/latency ketika hasil QA
 seluruh teknik terpilih sudah tersedia di direktori output yang sama.
 
+## Dataset tambahan: NQ-open, C4 realnewslike, Wikipedia
+
+| Dataset | Task | Metrik utama | Config |
+|---|---|---|---|
+| NQ-open dev (3.610 pertanyaan) | `qa` | `answer_contains`, `short_answer_em/f1`, EM, F1 | `configs/experiments/nq_open.yaml` |
+| C4 `realnewslike` | `lm` | perplexity, bits-per-byte | `configs/experiments/c4_realnewslike.yaml` |
+| Wikipedia `20231101.en` | `lm` | perplexity, bits-per-byte | `configs/experiments/wikipedia_en.yaml` |
+
+Unduh data ke `dataset/` (pengaturan di `configs/datasets.yaml`):
+
+```bash
+uv run --no-sync --with "pyarrow>=17,<22" --with hf_xet python scripts/download_datasets.py --dataset all
+```
+
+Jalankan satu teknik pada satu dataset:
+
+```bash
+bash scripts/run_eval.sh nq_open dillema
+bash scripts/run_eval.sh nq_open retro
+bash scripts/run_eval.sh nq_open piperag
+```
+
+Ganti `nq_open` dengan `c4_realnewslike` atau `wikipedia_en` untuk perplexity.
+Detail dan keterbatasannya ada di [RUN.md](RUN.md#dataset-tambahan).
+
 ## Output
 
 Setiap teknik menghasilkan `predictions.jsonl`, `metrics.json` (termasuk

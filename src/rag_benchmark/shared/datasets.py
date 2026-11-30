@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .records import DocumentRecord, QARecord
@@ -16,12 +16,18 @@ ITS_TOP_LEVEL_QA = {
     "Question Evaluation - File KP QA.csv": "kerja praktik",
 }
 ITS_EXCLUDED_DIRS = {"per files dataset", "txt files"}
+# Raw-text corpora evaluated with perplexity (task: lm).
+LM_DATASETS = ("c4_realnewslike", "wikipedia_en")
+QA_DATASETS = ("its", "uniqa", "nq_open")
+DATASETS = QA_DATASETS + LM_DATASETS
 
 
 @dataclass(slots=True)
 class DatasetBundle:
     documents: list[DocumentRecord]
     questions: list[QARecord]
+    # Held-out documents for perplexity evaluation (task: lm). They are never indexed.
+    eval_documents: list[DocumentRecord] = field(default_factory=list)
 
     @property
     def missing_questions(self) -> list[QARecord]:
@@ -219,9 +225,81 @@ def load_uniqa(source: str | Path) -> DatasetBundle:
     return DatasetBundle(documents, questions)
 
 
+def dataset_task(dataset: str) -> str:
+    if dataset in LM_DATASETS:
+        return "lm"
+    if dataset in QA_DATASETS:
+        return "qa"
+    raise ValueError(f"Unsupported dataset: {dataset}")
+
+
+def _read_jsonl(path: Path) -> list[dict]:
+    if not path.is_file():
+        raise FileNotFoundError(f"Missing dataset file: {path}. Run scripts/download_datasets.py first.")
+    with path.open("r", encoding="utf-8") as handle:
+        return [json.loads(line) for line in handle if line.strip()]
+
+
+def _jsonl_documents(path: Path, dataset: str, root: Path) -> list[DocumentRecord]:
+    documents: list[DocumentRecord] = []
+    seen: set[str] = set()
+    for index, row in enumerate(_read_jsonl(path)):
+        text = _clean_text(row.get("text"))
+        identifier = str(row.get("id") or f"{dataset}-{index:07d}")
+        if not text or identifier in seen:
+            continue
+        seen.add(identifier)
+        documents.append(DocumentRecord(
+            id=identifier, dataset=dataset, language="en", title=_clean_text(row.get("title")) or identifier,
+            text=text, source_path=path.relative_to(root).as_posix(), metadata={}, aliases=[],
+        ))
+    return documents
+
+
+def load_lm_corpus(dataset: str, source: str | Path) -> DatasetBundle:
+    """``db.jsonl`` (retrieval database) and ``eval.jsonl`` (perplexity texts) from the downloader."""
+
+    root = Path(source).resolve()
+    if not root.is_dir():
+        raise FileNotFoundError(f"{dataset} directory not found: {root}")
+    documents = _jsonl_documents(root / "db.jsonl", dataset, root)
+    evaluation = _jsonl_documents(root / "eval.jsonl", dataset, root)
+    overlap = {item.id for item in documents} & {item.id for item in evaluation}
+    if overlap:
+        raise ValueError(f"{len(overlap)} evaluation documents are also in db.jsonl ({root})")
+    return DatasetBundle(documents, [], evaluation)
+
+
+def load_nq_open(source: str | Path) -> DatasetBundle:
+    """NQ-open dev questions with the answer-filtered Wikipedia corpus from the downloader."""
+
+    root = Path(source).resolve()
+    if not root.is_dir():
+        raise FileNotFoundError(f"NQ-open directory not found: {root}")
+    documents = _jsonl_documents(root / "corpus.jsonl", "nq_open", root)
+    questions: list[QARecord] = []
+    for index, row in enumerate(_read_jsonl(root / "questions.jsonl")):
+        answers = [str(item).strip() for item in row.get("answer") or [] if str(item).strip()]
+        question = _clean_text(row.get("question"))
+        if not question or not answers:
+            raise ValueError(f"NQ-open question {index} has no question text or answers")
+        questions.append(QARecord(
+            id=str(row.get("id") or f"nq-open-dev-{index:04d}"), dataset="nq_open", language="en",
+            question=question, references=answers, split="test", available=True,
+            source_ids=[str(item) for item in row.get("gold_doc_ids") or []],
+            metadata={"relevance_label": "answer_filtered",
+                      "answer_in_corpus": bool(row.get("answer_in_corpus"))},
+        ))
+    return DatasetBundle(documents, questions)
+
+
 def load_dataset(dataset: str, source: str | Path) -> DatasetBundle:
     if dataset == "its":
         return load_its(source)
     if dataset == "uniqa":
         return load_uniqa(source)
+    if dataset == "nq_open":
+        return load_nq_open(source)
+    if dataset in LM_DATASETS:
+        return load_lm_corpus(dataset, source)
     raise ValueError(f"Unsupported dataset: {dataset}")

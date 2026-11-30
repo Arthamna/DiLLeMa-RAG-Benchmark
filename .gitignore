@@ -20,3 +20,7 @@ DEBUG.md
 /src/rag_benchmark/techniques/piperag/data/model/*
 !/src/rag_benchmark/techniques/piperag/data/model/README.md
 !/src/rag_benchmark/techniques/piperag/data/model/retro.json
+# Downloaded corpora (scripts/download_datasets.py).
+/dataset/c4-realnewslike/
+/dataset/wikipedia-20231101-en/
+/dataset/nq-open/

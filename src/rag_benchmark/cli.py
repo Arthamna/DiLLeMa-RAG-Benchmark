@@ -11,6 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .shared.comparison import run_compare, run_compare_techniques
+from .shared.datasets import DATASETS, dataset_task
 from .techniques import TECHNIQUES
 
 LOGGER = logging.getLogger(__name__)
@@ -69,13 +70,13 @@ def build_parser() -> argparse.ArgumentParser:
     techniques = tuple(TECHNIQUES)
     index = subparsers.add_parser("index", help="Build a technique index")
     index.add_argument("--technique", choices=techniques, required=True)
-    index.add_argument("--dataset", choices=("its", "uniqa"), required=True)
+    index.add_argument("--dataset", choices=DATASETS, required=True)
     index.add_argument("--source", type=Path)
     index.add_argument("--index-root", type=Path)
     index.add_argument("--config", type=Path)
     evaluate = subparsers.add_parser("evaluate", help="Evaluate one technique")
     evaluate.add_argument("--technique", choices=techniques, required=True)
-    evaluate.add_argument("--dataset", choices=("its", "uniqa"), required=True)
+    evaluate.add_argument("--dataset", choices=DATASETS, required=True)
     evaluate.add_argument("--index-root", type=Path)
     evaluate.add_argument("--output", type=Path, required=True)
     evaluate.add_argument("--source", type=Path)
@@ -124,6 +125,8 @@ def _single_run_locked(args, parser):
         return evaluate_dillema("dillema", args.dataset, root, args.output, args.source)
     if args.config is None:
         parser.error("This technique requires --config")
+    if args.command == "evaluate" and dataset_task(args.dataset) == "lm":
+        parser.error("Perplexity datasets run through: benchmark --config ... --stage evaluate")
     spec = ExperimentSpec.load(args.config, args.technique)
     if args.dataset != spec.dataset:
         parser.error("--dataset must match the experiment YAML")

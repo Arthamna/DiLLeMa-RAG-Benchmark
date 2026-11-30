@@ -19,7 +19,11 @@ def _index_manifest_path(index_root: Path, technique: str, dataset: str) -> Path
 
 
 def _languages(dataset: str) -> list[str]:
-    return ["id"] if dataset == "its" else ["en", "it"]
+    if dataset == "its":
+        return ["id"]
+    if dataset == "uniqa":
+        return ["en", "it"]
+    return ["en"]
 
 
 def _corpus_fingerprint(documents) -> str:

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import platform
 import re
 import shlex
@@ -21,6 +22,7 @@ from typing import Any
 
 from ...shared.artifacts import _corpus_fingerprint, _languages, _now
 from ...shared.config import collection_name
+from ...shared.datasets import dataset_task
 from ...shared.evaluation import evaluate_questions
 from ...shared.metrics import summarize, write_json, write_jsonl
 from ...shared.records import RetrievedEvidence
@@ -167,14 +169,20 @@ def run_index(spec, bundle) -> dict[str, Any]:
     ws.ensure_host_dirs()
     log = _log(spec, "index")
     corpus_fingerprint = _corpus_fingerprint(bundle.documents)
-    paper_train, paper_holdout = deterministic_holdout(bundle.documents, spec.paper.holdout_fraction, spec.paper.seed)
+    lm_task = dataset_task(spec.dataset) == "lm"
+    if lm_task:
+        # Raw-text corpora: db.jsonl is the database and eval.jsonl the perplexity set (no QA index).
+        paper_train, paper_holdout = list(bundle.documents), list(bundle.eval_documents)
+    else:
+        paper_train, paper_holdout = deterministic_holdout(bundle.documents, spec.paper.holdout_fraction, spec.paper.seed)
     collections: dict[str, Any] = {}
     paper_collections: dict[str, Any] = {}
     for language in _languages(spec.dataset):
         name = collection_name(spec.dataset, language)
         documents = [item for item in bundle.documents if item.language == language]
-        collections[name] = _build_index(spec, ws, documents, _collection_rel(spec, name, "qa"), log)
-        if spec.paper.enabled:
+        if not lm_task:
+            collections[name] = _build_index(spec, ws, documents, _collection_rel(spec, name, "qa"), log)
+        if spec.paper.enabled or lm_task:
             train = [item for item in paper_train if item.language == language]
             holdout = [item for item in paper_holdout if item.language == language]
             db = _build_index(spec, ws, train, _collection_rel(spec, name, "paper_db"), log)
@@ -196,7 +204,8 @@ def run_index(spec, bundle) -> dict[str, Any]:
         "collections": collections,
         "paper_collections": paper_collections,
         "paper_split": {
-            "seed": spec.paper.seed, "holdout_fraction": spec.paper.holdout_fraction,
+            "mode": "db_eval_files" if lm_task else "deterministic_holdout",
+            "seed": spec.paper.seed, "holdout_fraction": None if lm_task else spec.paper.holdout_fraction,
             "train_documents": len(paper_train), "holdout_documents": len(paper_holdout),
         },
     }
@@ -603,8 +612,41 @@ def pareto_rows(perplexity: list[dict], latency: list[dict], dbname_by_eval_set:
     return [item for item in rows if item["latency_ms"] is not None]
 
 
+def lm_reports(spec, perplexity: list[dict], paper_collections: dict, bundle, variants) -> dict[str, dict]:
+    """Per-technique perplexity summary for task: lm (RETRO = staleness False, PipeRAG = True)."""
+
+    eval_sets = {f"{name}_holdout" for name in paper_collections}
+    scored_bytes = sum(len(item.text.encode("utf-8")) for item in bundle.eval_documents)
+    val_tokens = sum(int(entry["val"]["chunks"]) * UPSTREAM_CHUNK_SIZE for entry in paper_collections.values())
+    reports = {}
+    for variant in variants:
+        rows = [row for row in perplexity if row.get("eval_set") in eval_sets
+                and bool(row.get("staleness")) == (variant == "piperag") and row.get("perplexity") is not None]
+        rows = [{key: row.get(key) for key in ("eval_set", "dbname", "index_type", "seq_len", "nprobe",
+                                                "retrieval_interval", "staleness", "perplexity")} for row in rows]
+        headline = next((row for row in rows if str(row["nprobe"]) == str(spec.retro.nprobe)
+                         and int(row.get("retrieval_interval") or 0) == 64), None)
+        best = min(rows, key=lambda row: float(row["perplexity"]), default=None)
+
+        def bpb(row):
+            if not row or not scored_bytes:
+                return None
+            return math.log2(float(row["perplexity"])) * val_tokens / scored_bytes
+
+        reports[variant] = {
+            "dataset": spec.dataset, "task": "lm", "technique": variant,
+            "headline": {**headline, "bits_per_byte_estimate": bpb(headline)} if headline else None,
+            "best": {**best, "bits_per_byte_estimate": bpb(best)} if best else None,
+            "grid": rows,
+            "notes": "perplexity is per T5 token from upstream evaluation_perplexity_all.py; "
+                     "bits_per_byte_estimate uses padded 64-token val chunks and is an upper-bound estimate",
+        }
+    return reports
+
+
 def run_paper_evaluation(spec, bundle, output: Path, variants: tuple[str, ...]) -> list[dict[str, Any]]:
-    if not spec.paper.enabled or not variants:
+    lm_task = dataset_task(spec.dataset) == "lm"
+    if (not spec.paper.enabled and not lm_task) or not variants:
         return []
     manifest = _load_manifest(spec)
     paper_collections = dict(manifest.get("paper_collections") or {})
@@ -636,6 +678,10 @@ def run_paper_evaluation(spec, bundle, output: Path, variants: tuple[str, ...]) 
     write_json(output / "paper" / "perplexity_upstream.json", perplexity)
     write_json(output / "paper" / "latency_upstream.json", latency)
     write_json(output / "paper" / "profile.json", profiles)
+    if lm_task:
+        for variant, report in lm_reports(spec, perplexity, paper_collections, bundle, variants).items():
+            (output / variant).mkdir(parents=True, exist_ok=True)
+            write_json(output / variant / "metrics.json", report)
     return rows
 
 
@@ -691,7 +737,9 @@ def doctor(spec) -> dict[str, Any]:
     index = {"status": "not_built"}
     if _manifest_path(spec).is_file():
         manifest = _load_manifest(spec)
-        missing = [entry["path"] for entry in manifest["collections"].values()
+        entries = list(manifest["collections"].values()) + [
+            item["db"] for item in (manifest.get("paper_collections") or {}).values()]
+        missing = [entry["path"] for entry in entries
                    if not (ws.host_path(entry["path"]) / entry["populated_index"]).is_file()]
         index = {"status": "ok" if not missing else "missing_files", "missing": missing}
     provenance = verify_vendor()

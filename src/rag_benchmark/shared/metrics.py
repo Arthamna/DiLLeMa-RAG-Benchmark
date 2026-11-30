@@ -51,6 +51,27 @@ def _answer_scores(record: dict) -> tuple[float, float]:
     return exact, best_f1
 
 
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+
+
+def short_answer(text: str) -> str:
+    """First non-empty line, cut at the first sentence end (open-domain QA short form)."""
+
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if line:
+            return _SENTENCE_END.split(line, maxsplit=1)[0].strip()
+    return ""
+
+
+def answer_contains(record: dict) -> float:
+    """1.0 when a normalized reference occurs as whole words in the normalized prediction."""
+
+    prediction = f" {normalize_answer(str(record.get('prediction') or ''))} "
+    references = [normalize_answer(str(item)) for item in record.get("references") or []]
+    return 1.0 if any(reference and f" {reference} " in prediction for reference in references) else 0.0
+
+
 def _percentile(values: list[float], ratio: float) -> float:
     if not values:
         return 0.0
@@ -138,6 +159,8 @@ def bleu_variant(records: list[dict], content_only: bool = False) -> dict:
 
 def score_group(records: list[dict]) -> dict:
     answer_scores = [_answer_scores(row) for row in records]
+    short_scores = [_answer_scores({**row, "prediction": short_answer(str(row.get("prediction") or ""))})
+                    for row in records]
     latencies = [float(row.get("latency_ms", 0.0)) for row in records]
     stage_latency = {}
     for key in (
@@ -162,6 +185,9 @@ def score_group(records: list[dict]) -> dict:
         "BLEU_content": bleu_variant(records, content_only=True),
         "exact_match": sum(score[0] for score in answer_scores) / len(records) if records else 0.0,
         "token_f1": sum(score[1] for score in answer_scores) / len(records) if records else 0.0,
+        "answer_contains": sum(answer_contains(row) for row in records) / len(records) if records else 0.0,
+        "short_answer_em": sum(score[0] for score in short_scores) / len(records) if records else 0.0,
+        "short_answer_f1": sum(score[1] for score in short_scores) / len(records) if records else 0.0,
         "retrieval": _retrieval_scores(records),
         "average_latency_ms": (sum(latencies) / len(latencies)) if latencies else 0.0,
         "latency_ms": {"end_to_end": _latency(latencies), **stage_latency},
@@ -185,6 +211,10 @@ def summarize(records: list[dict]) -> dict:
     datasets = {str(record.get("dataset")) for record in records}
     if datasets == {"its"} or (not records and not datasets):
         return {"dataset": "its", "its": score_group(records)}
+    if datasets == {"nq_open"}:
+        covered = [row for row in records if row.get("diagnostics", {}).get("answer_in_corpus")]
+        return {"dataset": "nq_open", "nq_open": score_group(records), "answer_in_corpus": score_group(covered),
+                "answer_coverage": len(covered) / len(records) if records else 0.0}
     if datasets != {"uniqa"}:
         raise ValueError(f"Expected records from one dataset, got: {sorted(datasets)}")
 

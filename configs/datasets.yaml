@@ -1,0 +1,42 @@
+# Configuration for scripts/download_datasets.py.
+# Relative paths resolve from this file's folder.
+output_dir: ../dataset
+seed: 42
+
+# Perplexity evaluation (task: lm).
+c4_realnewslike:
+  repo: allenai/c4
+  # "main" resolves to a commit SHA at download time. manifest.json records that SHA.
+  revision: main
+  # Train shard numbers out of 512 (about 30 MB and 27,000 documents each).
+  train_shards: "0-1"
+  max_db_docs: 50000
+  # Seeded sample from c4-validation (about 13,800 documents).
+  max_eval_docs: 1000
+  min_chars: 200
+
+wikipedia_en:
+  repo: wikimedia/wikipedia
+  revision: main
+  # Shard numbers out of 41 (about 300 MB and 150,000 articles each).
+  shards: "0"
+  max_db_docs: 50000
+  max_eval_docs: 1000
+  # Wikipedia has no validation split. A seeded hash puts this percent of articles in eval.jsonl.
+  eval_percent: 1
+  min_chars: 200
+
+# QA evaluation (task: qa). The retrieval corpus comes from Wikipedia 20231101.en.
+nq_open:
+  url: https://raw.githubusercontent.com/google-research-datasets/natural-questions/refs/heads/master/nq_open/NQ-open.dev.jsonl
+  # null keeps all 3,610 questions of NQ-open dev.
+  max_questions: null
+  # answer-filtered: per question, keep the articles that contain an answer string and whose
+  # title shares the most keywords with the question, then add seeded random distractors.
+  corpus: answer-filtered
+  # Wikipedia shards to scan. "all" scans all 41 shards (about 11.6 GB download).
+  wiki_shards: all
+  docs_per_question: 5
+  distractor_docs: 20000
+  # Only the first N characters of an article are searched for an answer string.
+  answer_search_chars: 20000

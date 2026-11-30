@@ -124,4 +124,6 @@ def collection_name(dataset: str, language: str | None = None) -> str:
         return "its"
     if dataset == "uniqa" and language in {"en", "it"}:
         return f"uniqa_{language}"
+    if dataset in {"nq_open", "c4_realnewslike", "wikipedia_en"} and language in {None, "en"}:
+        return dataset
     raise ValueError(f"Unsupported dataset/language: {dataset}/{language}")

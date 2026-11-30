@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import csv
-import fcntl
 import hashlib
 import json
 import logging
@@ -16,10 +15,11 @@ import yaml
 
 from .shared.artifacts import _corpus_fingerprint, _now
 from .shared.config import GenerationSpec
-from .shared.datasets import load_dataset
+from .shared.datasets import DATASETS, dataset_task, load_dataset
 from .shared.device import release_cuda_memory
 from .shared.metrics import read_predictions, summarize, write_json
 from .techniques.dillema.config import PipelineConfig
+from .techniques.dillema.perplexity import LMEvaluationConfig, run_lm_evaluate
 from .techniques.dillema.runner import run_evaluate as evaluate_dillema
 from .techniques.dillema.runner import run_index as index_dillema
 from .techniques.piperag.config import PipeRagConfig
@@ -65,14 +65,21 @@ class ExperimentSpec:
     piperag: PipeRagConfig | None
     paper: PaperEvaluationConfig
     techniques: tuple[str, ...] = DEFAULT_TECHNIQUES
+    task: str = "qa"
+    lm_evaluation: LMEvaluationConfig = LMEvaluationConfig()
+    dataset_options: dict[str, Any] | None = None
 
     @classmethod
     def load(cls, path: Path, techniques=None) -> "ExperimentSpec":
         requested = parse_techniques(techniques)
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         dataset = str(raw.get("dataset") or "").casefold()
-        if dataset not in {"its", "uniqa"}:
-            raise ValueError("dataset must be its or uniqa")
+        if dataset not in DATASETS:
+            raise ValueError(f"dataset must be one of: {', '.join(DATASETS)}")
+        task = dataset_task(dataset)
+        declared_task = str(raw.get("task") or task).strip().casefold()
+        if declared_task != task:
+            raise ValueError(f"dataset {dataset} uses task: {task}, not {declared_task}")
         base = path.resolve().parent
         configured = raw.get("techniques")
         selected = requested or parse_techniques(DEFAULT_TECHNIQUES if configured is None else configured)
@@ -94,6 +101,9 @@ class ExperimentSpec:
             piperag=piperag,
             paper=PaperEvaluationConfig.from_dict((raw.get("paper_evaluation") or {}) if remote_selected else {}),
             techniques=selected,
+            task=task,
+            lm_evaluation=LMEvaluationConfig.from_dict(raw.get("lm_evaluation")),
+            dataset_options=dict(raw.get("dataset_options") or {}),
         ).validate()
 
     def validate(self) -> "ExperimentSpec":
@@ -114,17 +124,40 @@ class ExperimentSpec:
             raise ValueError("RETRO/PipeRAG require retro configuration")
         if "piperag" in self.techniques and self.piperag is None:
             raise ValueError("PipeRAG requires piperag configuration")
+        if self.task == "lm" and self.generator is not None and self.generator.backend != "huggingface":
+            raise ValueError("DiLLeMa perplexity (task: lm) needs a local Hugging Face generator (generator.active: qwen)")
+        self._validate_source_manifest()
         return self
+
+    def _validate_source_manifest(self) -> None:
+        """Check that the downloaded data matches dataset_options (for example the NQ-open corpus)."""
+
+        expected = (self.dataset_options or {}).get("corpus")
+        if not expected:
+            return
+        manifest_path = self.source / "manifest.json"
+        if not manifest_path.is_file():
+            raise FileNotFoundError(f"Missing {manifest_path}; run scripts/download_datasets.py first")
+        actual = json.loads(manifest_path.read_text(encoding="utf-8")).get("corpus_strategy")
+        if actual != expected:
+            raise ValueError(
+                f"dataset_options.corpus is {expected!r} but {manifest_path} was built with {actual!r}; "
+                "re-run scripts/download_datasets.py with the matching configs/datasets.yaml"
+            )
 
     def public_dict(self) -> dict[str, Any]:
         result = {
-            "dataset": self.dataset, "source": str(self.source), "index_root": str(self.index_root),
+            "dataset": self.dataset, "task": self.task, "source": str(self.source), "index_root": str(self.index_root),
             "evaluation": {"split": self.evaluation_split}, "retrieval": {"candidates": self.candidates},
             "generator": self.generator.public_dict() if self.generator else None,
             "retro": self.retro.public_dict() if self.retro else None,
             "piperag": self.piperag.public_dict() if self.piperag else None,
             "paper_evaluation": asdict(self.paper), "techniques": list(self.techniques),
         }
+        if self.task == "lm":
+            result["lm_evaluation"] = self.lm_evaluation.public_dict()
+        if self.dataset_options:
+            result["dataset_options"] = dict(self.dataset_options)
         return result
 
     def fingerprint(self) -> str:
@@ -156,6 +189,8 @@ def _gpu_lock_root() -> Path:
 def _gpu_lease(root: Path, output: Path):
     """Prevent concurrent benchmark processes from oversubscribing one GPU."""
 
+    import fcntl  # Linux only; imported here so the module also imports on Windows for tests.
+
     root.mkdir(parents=True, exist_ok=True)
     path = root / ".benchmark-gpu.lock"
     handle = path.open("a+", encoding="utf-8")
@@ -183,15 +218,24 @@ def _leaderboard_rows(reports: dict[str, dict]) -> list[dict[str, Any]]:
     for technique, report in reports.items():
         if report.get("status") == "failed":
             continue
-        groups = {"id": report["its"]} if report["dataset"] == "its" else {
-            "en": report["strict"]["en"], "it": report["strict"]["it"],
-        }
+        if report.get("task") == "lm":
+            continue
+        if report["dataset"] == "its":
+            groups = {"id": report["its"]}
+        elif report["dataset"] == "uniqa":
+            groups = {"en": report["strict"]["en"], "it": report["strict"]["it"]}
+        else:
+            groups = {"en": report[report["dataset"]]}
+            if "answer_in_corpus" in report:
+                groups["en_answer_in_corpus"] = report["answer_in_corpus"]
         for language, group in groups.items():
             retrieval = group["retrieval"]
             rows.append({
                 "technique": technique, "language": language,
                 "BLEU_raw": group["BLEU_raw"]["score"], "BLEU_content": group["BLEU_content"]["score"],
                 "exact_match": group["exact_match"], "token_f1": group["token_f1"],
+                "answer_contains": group.get("answer_contains"), "short_answer_em": group.get("short_answer_em"),
+                "short_answer_f1": group.get("short_answer_f1"),
                 "recall_at_1": retrieval["recall_at_1"], "recall_at_5": retrieval["recall_at_5"],
                 "recall_at_10": retrieval["recall_at_10"], "mrr_at_10": retrieval["mrr_at_10"],
                 "ndcg_at_10": retrieval["ndcg_at_10"],
@@ -209,6 +253,65 @@ def _write_leaderboard(output: Path, reports: dict[str, dict]) -> None:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]) if rows else ["technique"])
         writer.writeheader()
         writer.writerows(rows)
+
+
+def _lm_leaderboard_rows(reports: dict[str, dict]) -> list[dict[str, Any]]:
+    rows = []
+    for technique, report in reports.items():
+        if technique == "dillema":
+            for mode, summary in report.get("modes", {}).items():
+                rows.append({"technique": technique, "setting": mode, "perplexity": summary["perplexity"],
+                             "bits_per_byte": summary["bits_per_byte"], "tokenizer": "generator"})
+        else:
+            for setting in ("headline", "best"):
+                row = report.get(setting)
+                if row:
+                    rows.append({"technique": technique,
+                                 "setting": f"{setting} nprobe={row['nprobe']} interval={row['retrieval_interval']}",
+                                 "perplexity": row["perplexity"], "bits_per_byte": row["bits_per_byte_estimate"],
+                                 "tokenizer": "T5 (RETRO)"})
+    return rows
+
+
+def _write_lm_leaderboard(output: Path) -> None:
+    reports = {}
+    for technique in TECHNIQUE_GROUPS:
+        path = output / technique / "metrics.json"
+        if path.is_file():
+            reports[technique] = json.loads(path.read_text(encoding="utf-8"))
+    rows = _lm_leaderboard_rows(reports)
+    write_json(output / "leaderboard.json", rows)
+    with (output / "leaderboard.csv").open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=["technique", "setting", "perplexity", "bits_per_byte", "tokenizer"])
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _evaluate_lm(spec: ExperimentSpec, output: Path, remote: tuple[str, ...], bundle) -> dict[str, Any]:
+    """Perplexity on eval.jsonl: DiLLeMa with its own retriever, RETRO/PipeRAG with upstream scripts."""
+
+    result: dict[str, Any] = {"reports": {}}
+    if "dillema" in spec.techniques:
+        from transformers import AutoTokenizer
+
+        generator = spec.generator
+        result["reports"]["dillema"] = run_lm_evaluate(
+            spec.dataset, _dillema_index_root(spec), output / "dillema", spec.source,
+            runtime_factory=generator.runtime,
+            tokenizer_factory=lambda: AutoTokenizer.from_pretrained(
+                generator.model, trust_remote_code=generator.trust_remote_code),
+            model_fingerprint=generator.fingerprint(),
+            pipeline_config=replace(PipelineConfig.from_env(), retrieval_candidates=spec.candidates),
+            lm_config=spec.lm_evaluation,
+        )
+    if remote:
+        result["paper"] = run_paper_evaluation(spec, bundle, output, remote)
+        for technique in remote:
+            path = output / technique / "metrics.json"
+            if path.is_file():
+                result["reports"][technique] = json.loads(path.read_text(encoding="utf-8"))
+    _write_lm_leaderboard(output)
+    return result
 
 
 def run_benchmark(config_path: Path, stage: str, output: Path, techniques=None) -> dict[str, Any]:
@@ -234,7 +337,12 @@ def _run_benchmark_locked(spec: ExperimentSpec, stage: str, output: Path) -> dic
             release_cuda_memory("DiLLeMa indexing phase")
         if remote:
             result["index"]["retro_piperag"] = index_retro(spec, bundle)
-    if stage in {"evaluate", "paper", "all"}:
+    if spec.task == "lm" and stage in {"evaluate", "paper", "all"}:
+        lm = _evaluate_lm(spec, output, remote, bundle)
+        result["reports"] = lm["reports"]
+        if "paper" in lm:
+            result["paper"] = lm["paper"]
+    elif stage in {"evaluate", "paper", "all"}:
         reports: dict[str, dict] = {}
         if stage == "paper":
             for technique in spec.techniques:

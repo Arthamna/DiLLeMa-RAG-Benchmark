@@ -226,6 +226,117 @@ token; identik secara matematis dengan upstream.
 Checkpoint upstream dominan Inggris dan tidak di-fine-tune pada ITS/UniQA;
 kualitas Indonesia/Italia yang rendah harus dicatat sebagai keterbatasan model.
 
+## Dataset tambahan
+
+Tiga dataset tambahan memakai alur benchmark yang sama:
+
+| Dataset | Folder | Task | Isi |
+|---|---|---|---|
+| `nq_open` | `dataset/nq-open/` | `qa` | `questions.jsonl` (3.610 pertanyaan NQ-open dev) dan `corpus.jsonl` (Wikipedia yang sudah difilter) |
+| `c4_realnewslike` | `dataset/c4-realnewslike/` | `lm` | `db.jsonl` (database retrieval) dan `eval.jsonl` (teks evaluasi perplexity) |
+| `wikipedia_en` | `dataset/wikipedia-20231101-en/` | `lm` | `db.jsonl` dan `eval.jsonl` |
+
+### Mengunduh
+
+Semua pengaturan ada di `configs/datasets.yaml`. Jalankan dari root repository:
+
+```bash
+uv run --no-sync --with "pyarrow>=17,<22" --with hf_xet python scripts/download_datasets.py --dataset all
+```
+
+Opsi `--dataset` menerima `c4-realnewslike`, `wikipedia-en`, `nq-open`, atau `all`.
+Pakai `pyarrow` di bawah versi 22, karena versi 22 ke atas memerlukan NumPy 2 dan
+benchmark memakai NumPy 1.x. Setiap folder berisi `manifest.json` dengan commit
+Hugging Face, daftar shard, SHA-256 file, dan jumlah dokumen.
+
+Untuk NQ-open, script memindai shard Wikipedia di `nq_open.wiki_shards`. Nilai
+bawaannya `all`, yaitu 41 shard dengan total sekitar 11,6 GB. Pastikan ada ruang
+disk sedikitnya 30 GB untuk semua dataset.
+
+### Korpus NQ-open: `answer-filtered`
+
+NQ-open tidak berisi dokumen. Script membuat korpus dari Wikipedia 20231101.en
+dengan aturan berikut:
+
+1. Sebuah artikel menjadi kandidat untuk sebuah pertanyaan jika judulnya memuat
+   kata kunci dari pertanyaan itu.
+2. Kandidat disimpan jika `answer_search_chars` karakter pertamanya memuat salah
+   satu jawaban sebagai kata utuh.
+3. Setiap pertanyaan menyimpan `docs_per_question` kandidat dengan kata kunci
+   judul terbanyak. Artikel ini menjadi `gold_doc_ids` untuk metrik retrieval.
+4. Script menambahkan `distractor_docs` artikel acak dengan seed tetap.
+
+`configs/experiments/nq_open.yaml` berisi `dataset_options.corpus: answer-filtered`.
+Benchmark membandingkan nilai ini dengan `dataset/nq-open/manifest.json` dan
+berhenti jika keduanya berbeda.
+
+`manifest.json` mencatat `answer_coverage`, yaitu persentase pertanyaan yang
+punya minimal satu artikel berisi jawaban. `answer_coverage_title_overlap_2`
+hanya menghitung artikel yang judulnya berbagi minimal dua kata kunci dengan
+pertanyaan. Kedua angka ini adalah batas atas skor QA.
+
+Keterbatasan yang harus dicatat di laporan:
+
+- Jawaban NQ-open dibuat dari Wikipedia 2018, sedangkan korpus berasal dari
+  Wikipedia 2023. Sebagian jawaban bisa sudah berubah.
+- Korpus yang difilter dengan jawaban membuat retrieval lebih mudah daripada
+  retrieval di seluruh Wikipedia.
+- Artikel yang judulnya hanya berbagi satu kata kunci sering tidak relevan.
+
+### Metrik QA
+
+Semua 3.610 pertanyaan masuk split `test`, dan semuanya dievaluasi. Selain EM dan
+F1, `metrics.json` berisi:
+
+- `answer_contains`: 1 jika salah satu jawaban muncul sebagai kata utuh di prediksi.
+- `short_answer_em` dan `short_answer_f1`: EM dan F1 pada kalimat pertama prediksi.
+  RETRO selalu menghasilkan 64 token, sehingga EM penuh hampir selalu 0.
+- Grup `answer_in_corpus`: skor yang sama untuk pertanyaan yang jawabannya ada di korpus.
+
+### Perplexity (task `lm`)
+
+RETRO dan PipeRAG memakai stage paper upstream (`evaluation_perplexity_all.py`).
+Untuk task `lm`, `db.jsonl` menjadi index `paper_db` dan `eval.jsonl` menjadi
+`paper_val`, tanpa holdout 10%. Stage QA dilewati. `retro/metrics.json` dan
+`piperag/metrics.json` berisi grid perplexity, baris `headline` (nprobe dari
+config, interval 64), dan baris `best`.
+
+DiLLeMa memakai `techniques/dillema/perplexity.py` dengan generator Hugging Face
+lokal (`generator.active: qwen`). Setiap dokumen evaluasi dipotong menjadi chunk
+64 token. Chunk sebelumnya menjadi query retrieval untuk chunk berikutnya, lalu
+model menghitung negative log-likelihood chunk itu dengan konteks hasil retrieval.
+Pengaturannya ada di blok `lm_evaluation`. Mode `no_retrieval` memberi baseline
+tanpa konteks.
+
+Perplexity bergantung pada tokenizer, jadi angka Qwen dan RETRO (T5) tidak bisa
+dibandingkan langsung. Gunakan `bits_per_byte` untuk perbandingan lintas model.
+Nilai RETRO/PipeRAG adalah `bits_per_byte_estimate`, karena jumlah token dihitung
+dari chunk 64 token yang sudah di-padding. Angka itu adalah batas atas.
+
+### Menjalankan evaluasi
+
+`scripts/run_eval.sh <dataset> <technique>` memuat `.env`, menjalankan `doctor`
+untuk RETRO/PipeRAG, lalu menjalankan benchmark untuk satu teknik:
+
+```bash
+bash scripts/run_eval.sh nq_open dillema
+bash scripts/run_eval.sh nq_open retro
+bash scripts/run_eval.sh nq_open piperag
+bash scripts/run_eval.sh c4_realnewslike dillema
+bash scripts/run_eval.sh c4_realnewslike retro
+bash scripts/run_eval.sh c4_realnewslike piperag
+bash scripts/run_eval.sh wikipedia_en dillema
+bash scripts/run_eval.sh wikipedia_en retro
+bash scripts/run_eval.sh wikipedia_en piperag
+```
+
+Hasil ada di `artifacts/benchmarks/<dataset>/<technique>/metrics.json`, dan
+`leaderboard.csv` merangkum semua teknik yang sudah selesai. RETRO dan PipeRAG
+memakai index yang sama. Jika `artifacts/piperag/<dataset>/index-manifest.json`
+sudah ada, script memakai `STAGE=evaluate` sehingga teknik kedua tidak membangun
+ulang index. Jika config index berubah, jalankan dengan `STAGE=all`. Variabel
+`OUTPUT` mengganti folder hasil, dan `DETACH=1` menjalankan benchmark di latar
+belakang.
 
 
 
