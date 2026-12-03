@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 import time
 
@@ -7,6 +8,10 @@ from .config import PipelineConfig
 from .augmentation import PackedContext, pack_parent_pages
 from ...shared.records import DocumentRecord, RetrievedEvidence, TechniqueResult
 from ...shared.chunking import DocumentChunker
+
+LOGGER = logging.getLogger(__name__)
+# Chunks embedded and uploaded together during indexing.
+INDEX_BLOCK = 50_000
 
 _LISTING = re.compile(
     r"\bapa\s*(?:saja|aja)\b|\bsiapa\s*(?:saja|aja)\b|\bmana\s*(?:saja|aja)\b"
@@ -47,9 +52,15 @@ class RAGPipeline:
         )
         chunks = chunker.chunk_documents(documents)
         self.store.recreate_collection(collection, self.embedder.vector_size)
-        if chunks:
-            vectors = self.embedder.encode_passages([chunk.text for chunk in chunks])
-            self.store.add_chunks(collection, chunks, vectors)
+        # Encode and upload in blocks, so only one block of vectors is in memory at a time.
+        for offset in range(0, len(chunks), INDEX_BLOCK):
+            block = chunks[offset : offset + INDEX_BLOCK]
+            vectors = self.embedder.encode_passages([chunk.text for chunk in block])
+            self.store.add_chunks(collection, block, vectors)
+            LOGGER.info("Indexed %d/%d chunks into %s", offset + len(block), len(chunks), collection)
+        finish = getattr(self.store, "finish_indexing", None)
+        if chunks and finish is not None:
+            finish(collection)
         return len(chunks)
 
     def retrieve(self, collection: str, question: str) -> PackedContext:

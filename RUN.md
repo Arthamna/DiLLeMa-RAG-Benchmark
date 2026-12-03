@@ -367,6 +367,12 @@ query NQ-open. Kombinasi ini menghabiskan RAM WSL dan memerlukan puluhan jam.
 Index lokal tidak dipindahkan ke server. Run pertama dengan `QDRANT_URL` membangun
 index lagi di server.
 
+Pada server, indexing memakai mode bulk upload. Koleksi dibuat tanpa index HNSW
+dan payload disimpan di disk. Chunk di-embed dan diunggah per blok 50.000 chunk.
+Setelah blok terakhir, index HNSW dinyalakan lagi dan log menunggu sampai status
+koleksi `green`. Satu request boleh berjalan selama `QDRANT_TIMEOUT` detik (bawaan
+300). Request yang gagal diulang sampai 6 kali dengan jeda yang makin panjang.
+
 Evaluasi perplexity DiLLeMa menyimpan hasil secara bertahap di
 `artifacts/benchmarks/<dataset>/dillema/_resume/`:
 
