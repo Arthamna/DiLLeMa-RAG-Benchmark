@@ -338,6 +338,65 @@ ulang index. Jika config index berubah, jalankan dengan `STAGE=all`. Variabel
 `OUTPUT` mengganti folder hasil, dan `DETACH=1` menjalankan benchmark di latar
 belakang.
 
+### DiLLeMa pada C4 dan Wikipedia: Qdrant server dan resume
+
+Untuk C4 dan Wikipedia, jalankan DiLLeMa dengan Qdrant server, bukan Qdrant mode
+lokal. Mode lokal (tanpa `QDRANT_URL`) menyimpan semua titik di memori Python dan
+memindai semua titik untuk setiap query. Pada laptop, satu query memerlukan sekitar
+0,35 detik untuk 10.000 titik dan 1 detik untuk 30.000 titik. RAM proses sekitar
+1,7 GB untuk 30.000 titik setelah koleksi dibuka ulang. Database 50.000 dokumen
+menjadi ratusan ribu chunk. Evaluasi perplexity menjalankan satu query untuk
+setiap chunk 64 token, yaitu sampai 15 query per dokumen. Dengan 1.000 dokumen
+evaluasi, jumlahnya sekitar 15.000 query, empat kali lebih banyak dari 3.610
+query NQ-open. Kombinasi ini menghabiskan RAM WSL dan memerlukan puluhan jam.
+
+1. Set Qdrant server di `.env`:
+
+   ```bash
+   QDRANT_URL=http://localhost:6333
+   ```
+
+2. Jalankan evaluasi. Jika `QDRANT_URL` menunjuk ke `localhost:6333`,
+   `run_eval.sh` menjalankan `docker compose --profile qdrant up -d qdrant`
+   dan menunggu server siap. Data server ada di `artifacts/qdrant-server/`.
+
+   ```bash
+   bash scripts/run_eval.sh wikipedia_en dillema
+   ```
+
+Index lokal tidak dipindahkan ke server. Run pertama dengan `QDRANT_URL` membangun
+index lagi di server.
+
+Evaluasi perplexity DiLLeMa menyimpan hasil secara bertahap di
+`artifacts/benchmarks/<dataset>/dillema/_resume/`:
+
+- `contexts.jsonl`: satu baris untuk setiap query retrieval yang selesai.
+- `scores.jsonl`: satu baris untuk setiap dokumen dan mode yang selesai dihitung.
+
+Jika proses berhenti, jalankan perintah yang sama lagi. `run_eval.sh` memakai
+`STAGE=evaluate` jika file resume cocok dengan `QDRANT_URL` sekarang, sehingga
+index tidak dibangun ulang dan pekerjaan yang sudah selesai dilewati. File `.meta.json`
+mencatat dataset, index, tokenizer, dan konfigurasi `lm_evaluation`. Jika salah
+satunya berubah, file resume dimulai dari awal. Hapus folder `_resume` untuk
+memaksa evaluasi ulang.
+
+Log mencetak progres sedikitnya sekali per menit, dengan ETA, RSS proses, dan
+RAM sistem yang tersisa. Jika RAM yang tersisa terus turun, hentikan run sebelum
+WSL kehabisan memori.
+
+Di WSL, batas memori bawaan adalah 50% RAM Windows. Untuk mengubahnya, buat
+`%UserProfile%\.wslconfig` di Windows, lalu jalankan `wsl --shutdown`:
+
+```ini
+[wsl2]
+memory=24GB
+swap=16GB
+```
+
+Untuk memeriksa apakah proses dihentikan oleh OOM killer (proses yang dihentikan
+kernel karena RAM habis), jalankan `sudo dmesg -T | grep -i -E "killed process|out of memory"`
+sebelum WSL di-restart.
+
 
 
 # NEWEST

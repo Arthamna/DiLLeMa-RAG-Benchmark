@@ -303,6 +303,7 @@ def _evaluate_lm(spec: ExperimentSpec, output: Path, remote: tuple[str, ...], bu
             model_fingerprint=generator.fingerprint(),
             pipeline_config=replace(PipelineConfig.from_env(), retrieval_candidates=spec.candidates),
             lm_config=spec.lm_evaluation,
+            bundle=bundle,
         )
     if remote:
         result["paper"] = run_paper_evaluation(spec, bundle, output, remote)

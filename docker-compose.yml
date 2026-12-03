@@ -16,3 +16,17 @@ services:
     # A bind mount is a host folder that the container sees at a fixed path.
     volumes:
       - ${HF_CACHE_DIR:-./artifacts/huggingface}:/root/.cache/huggingface
+
+  # Qdrant server for DiLLeMa on large corpora (C4, Wikipedia). Without QDRANT_URL,
+  # DiLLeMa uses local Qdrant mode, which keeps every point in Python memory and
+  # scans all points for each query. Start it with:
+  #   docker compose --profile qdrant up -d qdrant
+  # Then set QDRANT_URL=http://localhost:6333 in .env.
+  qdrant:
+    image: qdrant/qdrant:${QDRANT_VERSION:-latest}
+    profiles: ["qdrant"]
+    ports:
+      - "127.0.0.1:6333:6333"
+    volumes:
+      - ${QDRANT_STORAGE_DIR:-./artifacts/qdrant-server}:/qdrant/storage
+    restart: unless-stopped

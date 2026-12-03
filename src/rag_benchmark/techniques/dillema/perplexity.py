@@ -10,6 +10,11 @@ retriever and the local Hugging Face generator:
 * the model input is ``retrieved context + separator + document prefix + chunk``
   and only the chunk tokens are scored. Chunk 0 has no retrieved context.
 
+Long runs are resumable. Retrieval results and scored documents are appended
+to ``<output>/_resume`` while the run is in progress. A restarted run with the
+same dataset, index, tokenizer and configuration skips the work that is already
+in those files.
+
 Perplexity depends on the tokenizer. ``bits_per_byte`` divides the total
 negative log-likelihood by the UTF-8 bytes of the scored text, so it can be
 compared across models with different tokenizers (for example with RETRO).
@@ -20,8 +25,10 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import platform
 import time
+from array import array
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -141,7 +148,100 @@ def _summary(rows: list[dict]) -> dict[str, Any]:
     }
 
 
-def _retrieve_contexts(plans, collection: str, store_root: Path, pipeline_config: PipelineConfig) -> dict:
+def _memory_text() -> str:
+    try:
+        import psutil
+    except ImportError:
+        return ""
+    rss = psutil.Process().memory_info().rss / 2**30
+    available = psutil.virtual_memory().available / 2**30
+    return f", RSS {rss:.1f} GiB, system RAM available {available:.1f} GiB"
+
+
+class _Progress:
+    """Log progress with rate, ETA and memory at most once per ``every_s`` seconds."""
+
+    def __init__(self, label: str, total: int, every_s: float = 60.0):
+        self.label, self.total, self.every_s = label, total, every_s
+        self.done = 0
+        self.started = self.last = time.perf_counter()
+
+    def step(self) -> None:
+        self.done += 1
+        now = time.perf_counter()
+        if self.done != self.total and now - self.last < self.every_s:
+            return
+        self.last = now
+        rate = self.done / max(now - self.started, 1e-9)
+        eta = (self.total - self.done) / rate if rate else float("inf")
+        LOGGER.info("%s: %d/%d (%.1f%%), %.2f/s, ETA %.1f h%s", self.label, self.done, self.total,
+                    100 * self.done / max(self.total, 1), rate, eta / 3600, _memory_text())
+
+
+def _load_resumable(path: Path) -> list[dict]:
+    """Read an append-only JSONL file. A last line cut by a crash is removed from the file."""
+
+    if not path.is_file():
+        return []
+    data = path.read_bytes()
+    end = data.rfind(b"\n") + 1
+    if end != len(data):
+        LOGGER.warning("Dropping an incomplete last line in %s", path)
+        with path.open("r+b") as handle:
+            handle.truncate(end)
+        data = data[:end]
+    return [json.loads(line) for line in data.decode("utf-8").splitlines() if line.strip()]
+
+
+def _prepare_resume_file(path: Path, key: dict[str, Any]) -> None:
+    """Keep ``path`` only when it was written for the same ``key``."""
+
+    meta = path.with_suffix(".meta.json")
+    if meta.is_file() and json.loads(meta.read_text(encoding="utf-8")) != key:
+        LOGGER.info("Resume file %s belongs to another configuration; starting it again", path)
+        path.unlink(missing_ok=True)
+    elif not meta.is_file():
+        path.unlink(missing_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    meta.write_text(json.dumps(key, sort_keys=True, indent=2), encoding="utf-8")
+
+
+def _check_store(store, collection: str) -> None:
+    if not store.client.collection_exists(collection):
+        where = os.getenv("QDRANT_URL", "").strip() or str(store.index_root / "qdrant")
+        raise FileNotFoundError(
+            f"Qdrant collection {collection!r} not found in {where}. Run the index stage first "
+            "(STAGE=all), also after you change QDRANT_URL.")
+    points = store.count(collection)
+    if not os.getenv("QDRANT_URL", "").strip() and points > 20_000:
+        LOGGER.warning(
+            "Local Qdrant mode with %d points. Local mode keeps every point in Python memory and "
+            "scans all of them for each query, so RAM and time per query grow with the corpus. "
+            "For C4 or Wikipedia, start the Qdrant server (docker compose --profile qdrant up -d qdrant), "
+            "set QDRANT_URL=http://localhost:6333 and index again.", points)
+
+
+def _retrieve_contexts(plans, collection: str, store_root: Path, pipeline_config: PipelineConfig,
+                       tokenizer, context_tokens: int, cache_path: Path) -> dict:
+    """Retrieve the context of every chunk query and append each result to ``cache_path``.
+
+    A context is kept as at most ``context_tokens`` generator token ids, which is
+    all that scoring uses.
+    """
+
+    contexts: dict[tuple[str, int], dict[str, Any]] = {}
+    for row in _load_resumable(cache_path):
+        contexts[(row["id"], row["chunk"])] = {
+            "context_ids": array("i", row["context_ids"]),
+            "source_ids": row["source_ids"], "latency_ms": row["latency_ms"],
+        }
+    pending = [(plan.id, index, query) for plan in plans for index, query in enumerate(plan.queries)
+               if query.strip() and (plan.id, index) not in contexts]
+    LOGGER.info("DiLLeMa LM retrieval: %d queries, %d from %s, %d to run",
+                len(contexts) + len(pending), len(contexts), cache_path, len(pending))
+    if not pending:
+        return contexts
+
     from .embedding import E5Embedding
     from .pipeline import RAGPipeline
     from .rerank import CrossEncoderReranker
@@ -149,25 +249,27 @@ def _retrieve_contexts(plans, collection: str, store_root: Path, pipeline_config
 
     device = resolve_torch_device("DiLLeMa LM retrieval")
     store = QdrantStore(store_root)
-    contexts: dict[tuple[str, int], dict[str, Any]] = {}
     embedder = reranker = pipeline = None
     try:
+        _check_store(store, collection)
         embedder = E5Embedding(pipeline_config.embedding_model, device=device)
         reranker = CrossEncoderReranker(pipeline_config.reranker_model, device=device)
         pipeline = RAGPipeline(store, embedder, reranker, pipeline_config)
-        for number, plan in enumerate(plans, 1):
-            for index, query in enumerate(plan.queries):
-                if not query.strip():
-                    continue
+        progress = _Progress("Retrieved", len(pending))
+        with cache_path.open("a", encoding="utf-8", newline="\n") as sink:
+            for doc_id, index, query in pending:
                 started = time.perf_counter()
                 packed = pipeline.retrieve(collection, query)
-                contexts[(plan.id, index)] = {
-                    "text": packed.text,
-                    "source_ids": list(dict.fromkeys(item.source_id for item in packed.evidence)),
-                    "latency_ms": round((time.perf_counter() - started) * 1000, 3),
-                }
-            if number % 50 == 0:
-                LOGGER.info("Retrieved contexts for %d/%d documents", number, len(plans))
+                latency = round((time.perf_counter() - started) * 1000, 3)
+                ids = (list(tokenizer(packed.text, add_special_tokens=False)["input_ids"])[:context_tokens]
+                       if packed.text else [])
+                sources = list(dict.fromkeys(item.source_id for item in packed.evidence))
+                sink.write(json.dumps({"id": doc_id, "chunk": index, "context_ids": ids,
+                                       "source_ids": sources, "latency_ms": latency}) + "\n")
+                sink.flush()
+                contexts[(doc_id, index)] = {"context_ids": array("i", ids), "source_ids": sources,
+                                             "latency_ms": latency}
+                progress.step()
     finally:
         store.close()
         del pipeline, reranker, embedder
@@ -175,20 +277,24 @@ def _retrieve_contexts(plans, collection: str, store_root: Path, pipeline_config
     return contexts
 
 
-def score_plans(plans, contexts: dict, model, tokenizer, config: LMEvaluationConfig, mode: str) -> list[dict]:
+def score_plans(plans, contexts: dict, model, tokenizer, config: LMEvaluationConfig, mode: str, *,
+                done: set[str] | frozenset = frozenset(), sink=None) -> list[dict]:
+    """Score every plan not in ``done``. Each new row is also written to ``sink`` when given."""
+
     separator_ids = list(tokenizer(CONTEXT_SEPARATOR, add_special_tokens=False)["input_ids"])
     bos = getattr(tokenizer, "bos_token_id", None)
     rows = []
-    for number, plan in enumerate(plans, 1):
+    todo = [plan for plan in plans if plan.id not in done]
+    progress = _Progress(f"Scored documents ({mode})", len(todo))
+    for plan in todo:
         nll = 0.0
         tokens = 0
         with_context = 0
         sources = []
         for index, (start, end) in enumerate(plan.spans):
             context = contexts.get((plan.id, index)) if mode == "retrieval" else None
-            context_ids = []
-            if context and context["text"]:
-                context_ids = list(tokenizer(context["text"], add_special_tokens=False)["input_ids"])[: config.context_tokens]
+            context_ids = list(context["context_ids"]) if context else []
+            if context_ids:
                 with_context += 1
             prefix_ids = plan.token_ids[:start]
             if not context_ids and not prefix_ids:
@@ -203,14 +309,17 @@ def score_plans(plans, contexts: dict, model, tokenizer, config: LMEvaluationCon
             nll += target_nll(model, input_ids, target_start)
             tokens += len(input_ids) - target_start
             sources.append(context["source_ids"] if context else [])
-        rows.append({
+        row = {
             "id": plan.id, "mode": mode, "nll_nats": nll, "tokens": tokens, "bytes": plan.scored_bytes,
             "chunks": len(plan.spans), "with_context_chunks": with_context,
             "perplexity": math.exp(nll / tokens) if tokens else None,
             "retrieved_source_ids": sources,
-        })
-        if number % 50 == 0:
-            LOGGER.info("Scored %d/%d documents (%s)", number, len(plans), mode)
+        }
+        rows.append(row)
+        if sink is not None:
+            sink.write(json.dumps(row, ensure_ascii=False) + "\n")
+            sink.flush()
+        progress.step()
     return rows
 
 
@@ -226,26 +335,54 @@ def run_lm_evaluate(
     pipeline_config: PipelineConfig,
     lm_config: LMEvaluationConfig,
     technique: str = "dillema",
+    bundle=None,
+    corpus_fingerprint: str | None = None,
 ) -> dict[str, Any]:
-    bundle = load_dataset(dataset, source)
+    bundle = bundle if bundle is not None else load_dataset(dataset, source)
     documents = bundle.eval_documents[: lm_config.max_documents] if lm_config.max_documents else bundle.eval_documents
     if not documents:
         raise ValueError(f"No evaluation documents for {dataset}; check eval.jsonl in {source}")
-    plans = plan_documents(documents, tokenizer_factory(), lm_config)
+    corpus_fingerprint = corpus_fingerprint or _corpus_fingerprint(bundle.documents)
+    eval_fingerprint = _corpus_fingerprint(documents)
+    tokenizer = tokenizer_factory()
+    plans = plan_documents(documents, tokenizer, lm_config)
+    collection = collection_name(dataset, "en")
+    store_root = _technique_root(index_root, technique, dataset)
+    resume = output / "_resume"
+    retrieval_key = {
+        "dataset": dataset, "collection": collection,
+        "store": os.getenv("QDRANT_URL", "").strip() or str(Path(store_root).resolve()),
+        "pipeline_fingerprint": pipeline_config.fingerprint(), "corpus_fingerprint": corpus_fingerprint,
+        "eval_fingerprint": eval_fingerprint, "model_fingerprint": model_fingerprint,
+        "chunk_tokens": lm_config.chunk_tokens, "max_tokens_per_doc": lm_config.max_tokens_per_doc,
+        "context_tokens": lm_config.context_tokens,
+    }
     contexts = {}
     if "retrieval" in lm_config.modes:
-        contexts = _retrieve_contexts(plans, collection_name(dataset, "en"),
-                                      _technique_root(index_root, technique, dataset), pipeline_config)
-    runtime = runtime_factory()
-    if not hasattr(runtime, "model") or not hasattr(runtime, "tokenizer"):
-        raise ValueError("DiLLeMa perplexity needs a local Hugging Face generator (generator.active: qwen)")
-    rows: list[dict] = []
-    try:
-        for mode in lm_config.modes:
-            rows.extend(score_plans(plans, contexts, runtime.model, runtime.tokenizer, lm_config, mode))
-    finally:
-        del runtime
-        release_cuda_memory("DiLLeMa LM scoring phase")
+        cache_path = resume / "contexts.jsonl"
+        _prepare_resume_file(cache_path, retrieval_key)
+        contexts = _retrieve_contexts(plans, collection, store_root, pipeline_config, tokenizer,
+                                      lm_config.context_tokens, cache_path)
+    scores_path = resume / "scores.jsonl"
+    _prepare_resume_file(scores_path, retrieval_key)
+    scored = {(row["id"], row["mode"]): row for row in _load_resumable(scores_path)}
+    todo = {mode: [plan for plan in plans if (plan.id, mode) not in scored] for mode in lm_config.modes}
+    LOGGER.info("DiLLeMa LM scoring: %s", {mode: f"{len(plans) - len(items)}/{len(plans)} done"
+                                           for mode, items in todo.items()})
+    if any(todo.values()):
+        runtime = runtime_factory()
+        if not hasattr(runtime, "model") or not hasattr(runtime, "tokenizer"):
+            raise ValueError("DiLLeMa perplexity needs a local Hugging Face generator (generator.active: qwen)")
+        try:
+            with scores_path.open("a", encoding="utf-8", newline="\n") as sink:
+                for mode, items in todo.items():
+                    for row in score_plans(items, contexts, runtime.model, runtime.tokenizer, lm_config, mode,
+                                           sink=sink):
+                        scored[(row["id"], mode)] = row
+        finally:
+            del runtime
+            release_cuda_memory("DiLLeMa LM scoring phase")
+    rows = [scored[(plan.id, mode)] for mode in lm_config.modes for plan in plans]
     retrieval_ms = [value["latency_ms"] for value in contexts.values()]
     metrics = {
         "dataset": dataset, "task": "lm", "technique": technique,
@@ -264,8 +401,8 @@ def run_lm_evaluate(
     write_json(output / "manifest.json", {
         "schema_version": 1, "created_at": _now(), "technique": technique, "dataset": dataset, "task": "lm",
         "source": str(Path(source).resolve()), "evaluation_documents": len(plans),
-        "corpus_fingerprint": _corpus_fingerprint(bundle.documents),
-        "eval_fingerprint": _corpus_fingerprint(documents), "model_fingerprint": model_fingerprint,
+        "corpus_fingerprint": corpus_fingerprint,
+        "eval_fingerprint": eval_fingerprint, "model_fingerprint": model_fingerprint,
         "python": platform.python_version(),
         "files": ["manifest.json", "predictions.jsonl", "metrics.json", "config.json"],
     })
