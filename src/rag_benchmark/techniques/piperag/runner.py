@@ -597,6 +597,8 @@ def pareto_rows(perplexity: list[dict], latency: list[dict], dbname_by_eval_set:
         if match is None:
             continue
         totals = [float(value) for value in match.get("sequence_latency_total_ms") or []]
+        per_token = [float(value) for run in match.get("sequence_latency_per_token_ms") or []
+                     for value in (run if isinstance(run, (list, tuple)) else [run])]
         rows.append({
             "technique": "piperag" if row.get("staleness") else "retro",
             "collection": str(row.get("eval_set") or "").removesuffix("_holdout"),
@@ -606,14 +608,28 @@ def pareto_rows(perplexity: list[dict], latency: list[dict], dbname_by_eval_set:
             "perplexity": float(row.get("perplexity")),
             "latency_ms": sum(totals) / len(totals) if totals else None,
             "latency_measurements_ms": totals,
+            "latency_per_token_ms": sum(per_token) / len(per_token) if per_token else None,
             "seq_len": row.get("seq_len"),
             "index_type": row.get("index_type"),
         })
     return [item for item in rows if item["latency_ms"] is not None]
 
 
-def lm_reports(spec, perplexity: list[dict], paper_collections: dict, bundle, variants) -> dict[str, dict]:
-    """Per-technique perplexity summary for task: lm (RETRO = staleness False, PipeRAG = True)."""
+def _mean(values) -> float | None:
+    values = [float(value) for value in values if value is not None]
+    return sum(values) / len(values) if values else None
+
+
+def lm_reports(spec, perplexity: list[dict], paper_collections: dict, bundle, variants,
+               pareto: list[dict] | None = None) -> dict[str, dict]:
+    """Per-technique perplexity summary for task: lm (RETRO = staleness False, PipeRAG = True).
+
+    ``pareto`` rows from :func:`pareto_rows` add the upstream generation latency to each
+    grid row with the same (technique, collection, nprobe, retrieval interval).
+    """
+
+    timing = {(row["technique"], row["collection"], str(row["nprobe"]), int(row["retrieval_interval"])): row
+              for row in pareto or []}
 
     eval_sets = {f"{name}_holdout" for name in paper_collections}
     scored_bytes = sum(len(item.text.encode("utf-8")) for item in bundle.eval_documents)
@@ -624,6 +640,11 @@ def lm_reports(spec, perplexity: list[dict], paper_collections: dict, bundle, va
                 and bool(row.get("staleness")) == (variant == "piperag") and row.get("perplexity") is not None]
         rows = [{key: row.get(key) for key in ("eval_set", "dbname", "index_type", "seq_len", "nprobe",
                                                 "retrieval_interval", "staleness", "perplexity")} for row in rows]
+        for row in rows:
+            match = timing.get((variant, str(row["eval_set"]).removesuffix("_holdout"), str(row["nprobe"]),
+                                int(row.get("retrieval_interval") or 0)), {})
+            row["latency_ms"] = match.get("latency_ms")
+            row["latency_per_token_ms"] = match.get("latency_per_token_ms")
         headline = next((row for row in rows if str(row["nprobe"]) == str(spec.retro.nprobe)
                          and int(row.get("retrieval_interval") or 0) == 64), None)
         best = min(rows, key=lambda row: float(row["perplexity"]), default=None)
@@ -638,8 +659,13 @@ def lm_reports(spec, perplexity: list[dict], paper_collections: dict, bundle, va
             "headline": {**headline, "bits_per_byte_estimate": bpb(headline)} if headline else None,
             "best": {**best, "bits_per_byte_estimate": bpb(best)} if best else None,
             "grid": rows,
+            "latency_ms_mean": _mean([row["latency_ms"] for row in rows]),
+            "latency_per_token_ms_mean": _mean([row["latency_per_token_ms"] for row in rows]),
             "notes": "perplexity is per T5 token from upstream evaluation_perplexity_all.py; "
-                     "bits_per_byte_estimate uses padded 64-token val chunks and is an upper-bound estimate",
+                     "bits_per_byte_estimate uses padded 64-token val chunks and is an upper-bound estimate; "
+                     "latency_ms is the mean upstream time to generate one seq_len-token sequence "
+                     "(generation plus retrieval every retrieval_interval tokens, evaluate_rag_performance.py); "
+                     "latency_ms_mean averages the grid rows that have a latency measurement",
         }
     return reports
 
@@ -679,7 +705,7 @@ def run_paper_evaluation(spec, bundle, output: Path, variants: tuple[str, ...]) 
     write_json(output / "paper" / "latency_upstream.json", latency)
     write_json(output / "paper" / "profile.json", profiles)
     if lm_task:
-        for variant, report in lm_reports(spec, perplexity, paper_collections, bundle, variants).items():
+        for variant, report in lm_reports(spec, perplexity, paper_collections, bundle, variants, rows).items():
             (output / variant).mkdir(parents=True, exist_ok=True)
             write_json(output / variant / "metrics.json", report)
     return rows

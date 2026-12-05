@@ -53,6 +53,20 @@ def _resolved(base: Path, value: Any, field: str, default: str | None = None) ->
     return (path if path.is_absolute() else base / path).resolve()
 
 
+def _lm_evaluation_raw(raw: dict) -> dict:
+    """lm_evaluation with latency.runs taken from paper_evaluation.latency_runs when it is null.
+
+    DiLLeMa then times as many runs as RETRO/PipeRAG, also when it runs alone.
+    """
+
+    value = dict(raw.get("lm_evaluation") or {})
+    latency = dict(value.get("latency") or {})
+    if not latency.get("runs"):
+        latency["runs"] = int((raw.get("paper_evaluation") or {}).get("latency_runs", 5))
+    value["latency"] = latency
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class ExperimentSpec:
     dataset: str
@@ -102,7 +116,7 @@ class ExperimentSpec:
             paper=PaperEvaluationConfig.from_dict((raw.get("paper_evaluation") or {}) if remote_selected else {}),
             techniques=selected,
             task=task,
-            lm_evaluation=LMEvaluationConfig.from_dict(raw.get("lm_evaluation")),
+            lm_evaluation=LMEvaluationConfig.from_dict(_lm_evaluation_raw(raw)),
             dataset_options=dict(raw.get("dataset_options") or {}),
         ).validate()
 
@@ -255,13 +269,25 @@ def _write_leaderboard(output: Path, reports: dict[str, dict]) -> None:
         writer.writerows(rows)
 
 
+LM_LEADERBOARD_FIELDS = ["technique", "setting", "perplexity", "bits_per_byte", "latency_ms",
+                         "latency_per_token_ms", "tokenizer"]
+LATENCY_FIELDS = ["technique", "setting", "seq_len", "retrieval_interval", "staleness", "runs",
+                  "latency_ms", "latency_per_token_ms", "retrieval_ms_mean", "generation_ms_per_token_mean",
+                  "tokenizer"]
+
+
 def _lm_leaderboard_rows(reports: dict[str, dict]) -> list[dict[str, Any]]:
     rows = []
     for technique, report in reports.items():
         if technique == "dillema":
+            latency = report.get("latency") or {}
             for mode, summary in report.get("modes", {}).items():
+                timed = mode == "retrieval"
                 rows.append({"technique": technique, "setting": mode, "perplexity": summary["perplexity"],
-                             "bits_per_byte": summary["bits_per_byte"], "tokenizer": "generator"})
+                             "bits_per_byte": summary["bits_per_byte"],
+                             "latency_ms": latency.get("latency_ms") if timed else None,
+                             "latency_per_token_ms": latency.get("latency_per_token_ms") if timed else None,
+                             "tokenizer": "generator"})
         else:
             for setting in ("headline", "best"):
                 row = report.get(setting)
@@ -269,11 +295,38 @@ def _lm_leaderboard_rows(reports: dict[str, dict]) -> list[dict[str, Any]]:
                     rows.append({"technique": technique,
                                  "setting": f"{setting} nprobe={row['nprobe']} interval={row['retrieval_interval']}",
                                  "perplexity": row["perplexity"], "bits_per_byte": row["bits_per_byte_estimate"],
+                                 "latency_ms": row.get("latency_ms"),
+                                 "latency_per_token_ms": row.get("latency_per_token_ms"),
                                  "tokenizer": "T5 (RETRO)"})
     return rows
 
 
-def _write_lm_leaderboard(output: Path) -> None:
+def _latency_rows(reports: dict[str, dict], nprobe) -> list[dict[str, Any]]:
+    """End-to-end latency with one protocol: seq_len tokens, retrieval every interval tokens, batch 1."""
+
+    rows = []
+    for technique, report in reports.items():
+        if technique == "dillema":
+            latency = report.get("latency")
+            if latency:
+                rows.append({key: latency.get(key) for key in LATENCY_FIELDS}
+                            | {"technique": "dillema", "setting": "sequential retrieval"})
+            continue
+        for row in report.get("grid") or []:
+            headline = str((report.get("headline") or {}).get("nprobe", nprobe))
+            if row.get("latency_ms") is None or str(row.get("nprobe")) not in {headline, "dynamic"}:
+                continue
+            rows.append({
+                "technique": technique, "setting": f"nprobe={row['nprobe']}", "seq_len": row.get("seq_len"),
+                "retrieval_interval": row.get("retrieval_interval"), "staleness": row.get("staleness"),
+                "runs": None, "latency_ms": row["latency_ms"],
+                "latency_per_token_ms": row.get("latency_per_token_ms"), "retrieval_ms_mean": None,
+                "generation_ms_per_token_mean": None, "tokenizer": "T5 (RETRO)",
+            })
+    return rows
+
+
+def _write_lm_leaderboard(output: Path, nprobe=None) -> None:
     reports = {}
     for technique in TECHNIQUE_GROUPS:
         path = output / technique / "metrics.json"
@@ -282,9 +335,15 @@ def _write_lm_leaderboard(output: Path) -> None:
     rows = _lm_leaderboard_rows(reports)
     write_json(output / "leaderboard.json", rows)
     with (output / "leaderboard.csv").open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=["technique", "setting", "perplexity", "bits_per_byte", "tokenizer"])
+        writer = csv.DictWriter(handle, fieldnames=LM_LEADERBOARD_FIELDS)
         writer.writeheader()
         writer.writerows(rows)
+    latency = _latency_rows(reports, nprobe)
+    write_json(output / "latency_comparison.json", latency)
+    with (output / "latency_comparison.csv").open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=LATENCY_FIELDS)
+        writer.writeheader()
+        writer.writerows(latency)
 
 
 def _evaluate_lm(spec: ExperimentSpec, output: Path, remote: tuple[str, ...], bundle) -> dict[str, Any]:
@@ -304,6 +363,7 @@ def _evaluate_lm(spec: ExperimentSpec, output: Path, remote: tuple[str, ...], bu
             pipeline_config=replace(PipelineConfig.from_env(), retrieval_candidates=spec.candidates),
             lm_config=spec.lm_evaluation,
             bundle=bundle,
+            latency_runs=spec.paper.latency_runs,
         )
     if remote:
         result["paper"] = run_paper_evaluation(spec, bundle, output, remote)
@@ -311,7 +371,7 @@ def _evaluate_lm(spec: ExperimentSpec, output: Path, remote: tuple[str, ...], bu
             path = output / technique / "metrics.json"
             if path.is_file():
                 result["reports"][technique] = json.loads(path.read_text(encoding="utf-8"))
-    _write_lm_leaderboard(output)
+    _write_lm_leaderboard(output, spec.retro.nprobe if spec.retro else None)
     return result
 
 

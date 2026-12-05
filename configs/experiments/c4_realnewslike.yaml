@@ -14,6 +14,17 @@ lm_evaluation:
   max_documents: null
   # retrieval, no_retrieval, or both.
   modes: [retrieval, no_retrieval]
+  # End-to-end generation latency with the RETRO/PipeRAG protocol
+  # (inference/evaluate_rag_performance.py): batch 1, prompt "Start to", generate to
+  # seq_len tokens, retrieval every retrieval_interval tokens on the last interval tokens.
+  latency:
+    enabled: true
+    seq_len: 1024
+    retrieval_interval: 64
+    # null uses paper_evaluation.latency_runs (the RETRO/PipeRAG run count).
+    runs: null
+    # Untimed runs before the timed runs (CUDA kernels, caches).
+    warmup_runs: 1
 
 evaluation:
   split: test

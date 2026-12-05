@@ -39,6 +39,7 @@ from ...shared.datasets import load_dataset
 from ...shared.device import release_cuda_memory, resolve_torch_device
 from ...shared.metrics import write_json, write_jsonl
 from .config import PipelineConfig
+from .latency import LatencyConfig, run_latency
 
 LOGGER = logging.getLogger(__name__)
 LM_MODES = ("retrieval", "no_retrieval")
@@ -52,6 +53,7 @@ class LMEvaluationConfig:
     context_tokens: int = 512
     max_documents: int | None = None
     modes: tuple[str, ...] = ("retrieval",)
+    latency: LatencyConfig = field(default_factory=LatencyConfig)
 
     @classmethod
     def from_dict(cls, value: dict[str, Any] | None) -> "LMEvaluationConfig":
@@ -66,6 +68,7 @@ class LMEvaluationConfig:
             context_tokens=int(value.get("context_tokens", 512)),
             max_documents=int(value["max_documents"]) if value.get("max_documents") else None,
             modes=modes,
+            latency=LatencyConfig.from_dict(value.get("latency")),
         )
         if config.chunk_tokens <= 0 or config.max_tokens_per_doc < config.chunk_tokens or config.context_tokens < 0:
             raise ValueError("lm_evaluation needs chunk_tokens > 0, max_tokens_per_doc >= chunk_tokens, context_tokens >= 0")
@@ -337,6 +340,7 @@ def run_lm_evaluate(
     technique: str = "dillema",
     bundle=None,
     corpus_fingerprint: str | None = None,
+    latency_runs: int = 5,
 ) -> dict[str, Any]:
     bundle = bundle if bundle is not None else load_dataset(dataset, source)
     documents = bundle.eval_documents[: lm_config.max_documents] if lm_config.max_documents else bundle.eval_documents
@@ -369,7 +373,16 @@ def run_lm_evaluate(
     todo = {mode: [plan for plan in plans if (plan.id, mode) not in scored] for mode in lm_config.modes}
     LOGGER.info("DiLLeMa LM scoring: %s", {mode: f"{len(plans) - len(items)}/{len(plans)} done"
                                            for mode, items in todo.items()})
-    if any(todo.values()):
+    latency = None
+    latency_path = resume / "latency.json"
+    runs = lm_config.latency.runs or latency_runs
+    if lm_config.latency.enabled:
+        latency_key = {**retrieval_key, "latency": lm_config.latency.public_dict(), "runs": runs}
+        _prepare_resume_file(latency_path, latency_key)
+        if latency_path.is_file():
+            latency = json.loads(latency_path.read_text(encoding="utf-8"))
+            LOGGER.info("DiLLeMa latency: reusing %s", latency_path)
+    if any(todo.values()) or (lm_config.latency.enabled and latency is None):
         runtime = runtime_factory()
         if not hasattr(runtime, "model") or not hasattr(runtime, "tokenizer"):
             raise ValueError("DiLLeMa perplexity needs a local Hugging Face generator (generator.active: qwen)")
@@ -379,6 +392,10 @@ def run_lm_evaluate(
                     for row in score_plans(items, contexts, runtime.model, runtime.tokenizer, lm_config, mode,
                                            sink=sink):
                         scored[(row["id"], mode)] = row
+            if lm_config.latency.enabled and latency is None:
+                latency = run_latency(collection, store_root, pipeline_config, runtime, lm_config.latency, runs,
+                                      lm_config.context_tokens, CONTEXT_SEPARATOR)
+                write_json(latency_path, latency)
         finally:
             del runtime
             release_cuda_memory("DiLLeMa LM scoring phase")
@@ -388,9 +405,13 @@ def run_lm_evaluate(
         "dataset": dataset, "task": "lm", "technique": technique,
         "modes": {mode: _summary([row for row in rows if row["mode"] == mode]) for mode in lm_config.modes},
         "retrieval_latency_ms_mean": sum(retrieval_ms) / len(retrieval_ms) if retrieval_ms else None,
-        "comparability": "bits_per_byte is tokenizer-independent; perplexity is per generator token",
+        "latency": latency["summary"] if latency else None,
+        "comparability": "bits_per_byte is tokenizer-independent; perplexity is per generator token; "
+                         "latency follows the RETRO/PipeRAG end-to-end protocol (latency.json)",
     }
     output.mkdir(parents=True, exist_ok=True)
+    if latency:
+        write_json(output / "latency.json", latency)
     write_jsonl(output / "predictions.jsonl", rows)
     write_json(output / "metrics.json", metrics)
     write_json(output / "config.json", {
@@ -404,6 +425,7 @@ def run_lm_evaluate(
         "corpus_fingerprint": corpus_fingerprint,
         "eval_fingerprint": eval_fingerprint, "model_fingerprint": model_fingerprint,
         "python": platform.python_version(),
-        "files": ["manifest.json", "predictions.jsonl", "metrics.json", "config.json"],
+        "files": ["manifest.json", "predictions.jsonl", "metrics.json", "config.json"]
+                 + (["latency.json"] if latency else []),
     })
     return metrics
