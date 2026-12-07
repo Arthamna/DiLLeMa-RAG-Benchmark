@@ -1,0 +1,45 @@
+# PipeRAG/RETRO (modern-transformers port) x late chunking on NQ-open dev (3,610 questions, answer-filtered Wikipedia).
+# Run: uv run --no-sync python -m rag_benchmark.techniques.experiment all \
+#        --config configs/experiments/nq_open_late_chunking.yaml --output artifacts/benchmarks/nq_open_late_chunking
+# Code: src/rag_benchmark/techniques/experiment (PLAN.md, PORT.md, README.md).
+dataset: nq_open
+source: ../../dataset/nq-open
+
+evaluation:
+  split: test
+
+retro:
+  # Same keys and meaning as configs/experiments/nq_open.yaml; executor/compose are not used here.
+  model_dir: ../../src/rag_benchmark/techniques/piperag/data/model
+  index_type: auto
+  pq_m: 64
+  nprobe: 16
+  max_new_tokens: 64
+  omp_threads: null
+
+paper_evaluation:
+  holdout_fraction: 0.10
+  seed: 42
+  max_eval_batch_size: 8
+
+experiment:
+  # Indexes, chunk files and the index manifest (separate from artifacts/piperag).
+  data_dir: ../../artifacts/experiment/nq_open
+  # auto | cpu | cuda (same rule as RAG_DEVICE).
+  device: auto
+  generators: [retro, piperag]
+  # Chunk ranking depth exported per question; evidence is the first occurrence of each document.
+  export_neighbours: 100
+  # true also builds paper_db/paper_val (deterministic holdout) for RETRO perplexity.
+  paper: false
+  perplexity_modes: [original, stale]
+  perplexity_max_len: 1024
+  variants:
+    # Upstream PipeRAG embedding (decoded 64-token chunk, all-MiniLM-L6-v2). Equal to the vendored index.
+    - {name: naive_minilm, encoder: minilm, chunking: naive}
+    # Same encoder, late chunking. MiniLM has 512 positions -> long late chunking with overlap.
+    - {name: late_minilm, encoder: minilm, chunking: late, macro_size: 512, overlap: 128}
+    # Paper encoder without late chunking (separates the encoder effect).
+    - {name: naive_jina, encoder: jina-v2-small, chunking: naive}
+    # Paper setup: jina-embeddings-v2-small-en, 8192-token windows, overlap 256 (repository CLI default).
+    - {name: late_jina, encoder: jina-v2-small, chunking: late, macro_size: 8192, overlap: 256}
