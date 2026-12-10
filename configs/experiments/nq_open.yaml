@@ -32,6 +32,16 @@ generator:
       max_input_tokens: 4096
       temperature: 0
       max_tokens: 128
+    qwen_small:
+      # experiment_2 A4/B3: Qwen instruct ~0.5B. Select with RAG_GENERATOR_PROFILE=qwen_small
+      # (DiLLeMa) or --generator-profile qwen_small (experiment_2). Absolute HF snapshot path.
+      backend: huggingface
+      model_env: HF_MODEL_NAME_SMALL
+      quantization: none
+      trust_remote_code: false
+      max_input_tokens: 4096
+      temperature: 0
+      max_tokens: 128
 
 retro:
   # The `piperag` Compose service runs the upstream PipeRAG code in

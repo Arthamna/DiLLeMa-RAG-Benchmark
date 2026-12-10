@@ -11,11 +11,16 @@ fi
 
 uv python install
 
+# uv sync removes every package outside the selected extras, so all extras in use must be listed here.
+EXTRAS=(--extra api --extra dev --extra hf --extra paper)
 if [[ "${INSTALL_QUANTIZED:-1}" == "1" ]]; then
-  uv sync --locked --extra api --extra dev --extra hf --extra quantized --extra paper
-else
-  uv sync --locked --extra api --extra dev --extra hf --extra paper
+  EXTRAS+=(--extra quantized)
 fi
+# faiss-cpu + einops for techniques/experiment (scripts/run_experiment.sh).
+if [[ "${INSTALL_EXPERIMENT:-1}" == "1" ]]; then
+  EXTRAS+=(--extra experiment)
+fi
+uv sync --locked "${EXTRAS[@]}"
 
 uv run --no-sync python - <<'PY'
 import numpy

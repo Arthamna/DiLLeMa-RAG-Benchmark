@@ -1,0 +1,57 @@
+# RETRO-ICL on UniQA: RETRO retrieval + DiLLeMa prompt + swappable instruct generator.
+# Plan and decisions: src/rag_benchmark/techniques/experiment_2/PLAN.md
+#
+# Index (reuses the experiment/ indexes under data_dir when they are up to date):
+#   uv run --no-sync python -m rag_benchmark.techniques.experiment_2 index --config configs/experiments/uniqa_retro_icl.yaml --variants naive_minilm
+# M1 + A1 (main generator profile, k = 2, 4, 8):
+#   uv run --no-sync python -m rag_benchmark.techniques.experiment_2 evaluate --config configs/experiments/uniqa_retro_icl.yaml --output artifacts/experiment_2/uniqa --variants naive_minilm
+# A4 (Qwen instruct ~0.5B, k = 2):
+#   uv run --no-sync python -m rag_benchmark.techniques.experiment_2 evaluate --config configs/experiments/uniqa_retro_icl.yaml --output artifacts/experiment_2/uniqa --variants naive_minilm --generator-profile qwen_small --k 2
+dataset: uniqa
+source: ../../dataset/UniQA-main
+
+evaluation:
+  split: test
+
+# Generator profiles are read from the DiLLeMa config, so B1/M1 (qwen) and B3/A4 (qwen_small)
+# use exactly the same GenerationSpec (same model_fingerprint in predictions.jsonl).
+generator_config: uniqa.yaml
+
+retro:
+  model_dir: ../../src/rag_benchmark/techniques/piperag/data/model
+  index_type: auto
+  pq_m: 64
+  nprobe: 16
+  max_new_tokens: 64
+  omp_threads: null
+
+paper_evaluation:
+  holdout_fraction: 0.10
+  seed: 42
+  max_eval_batch_size: 8
+
+retro_icl:
+  # One technique per k: retro_icl_k{k}_{variant}. k = 2 is RETRO's neighbour count (M1).
+  k: [2, 4, 8]
+  # retro_prompt = the decoded 64-token "Question: ... Answer:" chunk RETRO queries with (A3: question).
+  query_mode: retro_prompt
+  # offsets = neighbour text cut from the original document (no <unk>); decode = T5 detokenisation.
+  context_source: offsets
+  # A2: true reranks rerank_candidates chunks with bge-reranker-v2-m3 before keeping k (separate run).
+  rerank: false
+  rerank_candidates: 40
+  # Untimed answers before measuring (0 matches the DiLLeMa runner, which has no warm-up).
+  warmup: 0
+
+experiment:
+  # Same folder as configs/experiments/uniqa_late_chunking.yaml: the indexes are shared.
+  data_dir: ../../artifacts/experiment/uniqa
+  device: auto
+  generators: [retro_icl]
+  export_neighbours: 100
+  paper: false
+  variants:
+    # RETRO's own retrieval: decoded 64-token chunk embedded with all-MiniLM-L6-v2 (M1, A1-A4).
+    - {name: naive_minilm, encoder: minilm, chunking: naive}
+    # A5 (optional): late chunking with Jina. Select with --variants late_jina.
+    - {name: late_jina, encoder: jina-v2-small, chunking: late, macro_size: 8192, overlap: 256}

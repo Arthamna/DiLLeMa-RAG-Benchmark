@@ -70,20 +70,47 @@ export PYTHONUNBUFFERED=1
 # Fewer allocator fragments for the 8192-token Jina windows.
 export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
 
-if [[ "$DEVICE" == cuda* ]]; then
-  "$PYTHON" - "$DEVICE" <<'PY'
+# Environment check: every import the experiment needs, with the real error, plus the GPU.
+"$PYTHON" - "$DEVICE" <<'PY' || {
+import importlib
 import sys
-import torch
-if not torch.cuda.is_available():
-    sys.exit(f"DEVICE={sys.argv[1]} but torch {torch.__version__} sees no CUDA GPU. "
-             "Check nvidia-smi and the torch build (uv sync --extra hf --extra experiment).")
-index = int(sys.argv[1].split(":")[1]) if ":" in sys.argv[1] else 0
-props = torch.cuda.get_device_properties(index)
-print(f"GPU {index}: {props.name}, {props.total_memory / 2**30:.1f} GiB, torch {torch.__version__}")
+
+device = sys.argv[1]
+problems = []
+versions = {}
+for module in ("numpy", "torch", "transformers", "sentence_transformers", "faiss", "einops", "yaml"):
+    try:
+        versions[module] = getattr(importlib.import_module(module), "__version__", "?")
+    except Exception as exc:  # report every failure, not only the first one
+        problems.append(f"  import {module}: {type(exc).__name__}: {exc}")
+
+if "transformers" in versions:
+    major, minor = (int(part) for part in versions["transformers"].split(".")[:2])
+    if (major, minor) < (4, 51):
+        problems.append(f"  transformers {versions['transformers']} is too old (need >=4.51, extra 'hf')")
+if "numpy" in versions and int(versions["numpy"].split(".")[0]) >= 2:
+    problems.append(f"  numpy {versions['numpy']}: the project needs NumPy 1.x")
+
+if "torch" in versions and device.startswith("cuda"):
+    import torch
+
+    if not torch.cuda.is_available():
+        problems.append(f"  DEVICE={device} but torch {torch.__version__} (CUDA {torch.version.cuda}) sees no GPU; "
+                        "check nvidia-smi, or use DEVICE=cpu")
+    else:
+        index = int(device.split(":")[1]) if ":" in device else 0
+        props = torch.cuda.get_device_properties(index)
+        print(f"GPU {index}: {props.name}, {props.total_memory / 2**30:.1f} GiB")
+
+print("Python:", sys.executable)
+print("Versions:", ", ".join(f"{key} {value}" for key, value in versions.items()))
+if problems:
+    print("Environment problems:", *problems, sep="\n", file=sys.stderr)
+    sys.exit(1)
 PY
-fi
-"$PYTHON" -c "import faiss, einops" 2>/dev/null || {
-  echo "Missing faiss/einops: uv pip install --python $PYTHON -e '.[hf,experiment]'" >&2
+  echo "" >&2
+  echo "Fix: uv sync --locked --extra api --extra dev --extra hf --extra paper --extra quantized --extra experiment" >&2
+  echo "     (or: bash scripts/setup_ubuntu.sh). Plain 'uv pip install' is undone by the next 'uv sync'." >&2
   exit 1
 }
 

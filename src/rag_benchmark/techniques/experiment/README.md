@@ -21,8 +21,13 @@ Rencana dan keputusan desain: [PLAN.md](PLAN.md).
 Pakai venv repo (`.venv`, Python 3.12) dengan extra `experiment`:
 
 ```bash
-uv pip install --python .venv/bin/python -e ".[hf,experiment]"
+bash scripts/setup_ubuntu.sh   # sudah menyertakan --extra experiment (INSTALL_EXPERIMENT=0 untuk melewati)
+# atau langsung:
+uv sync --locked --extra api --extra dev --extra hf --extra paper --extra quantized --extra experiment
 ```
+
+Jangan hanya memakai `uv pip install`. `uv sync` berikutnya akan menghapus
+faiss/einops lagi bila `--extra experiment` tidak ikut disebut.
 
 Model diunduh dari Hugging Face dengan revisi yang di-pin
 (`encoders/__init__.py`). Jina memakai `trust_remote_code` dengan

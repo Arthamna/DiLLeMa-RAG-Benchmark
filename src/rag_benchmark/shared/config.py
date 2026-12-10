@@ -38,7 +38,10 @@ class GenerationSpec:
             profiles = value.get("profiles")
             if not isinstance(profiles, dict) or not profiles:
                 raise ValueError("generator.profiles must be a non-empty mapping")
-            profile = str(value.get("active") or "").strip()
+            # RAG_GENERATOR_PROFILE selects another profile without editing the YAML
+            # (experiment_2 A4/B3: the same qwen_small profile for DiLLeMa and RETRO-ICL).
+            profile = (os.getenv("RAG_GENERATOR_PROFILE", "").strip()
+                       or str(value.get("active") or "").strip())
             if not profile:
                 raise ValueError("generator.active must select a generator profile")
             if profile not in profiles:
