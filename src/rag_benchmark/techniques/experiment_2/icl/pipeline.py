@@ -7,6 +7,7 @@ packing are the only differences from DiLLeMa.
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -15,6 +16,8 @@ from ....shared.records import RetrievedEvidence, TechniqueResult
 from ...dillema.generation import base_prompt
 from .context import ContextPacker
 from .retriever import RetroChunkRetriever
+
+LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -27,7 +30,8 @@ class CollectionResources:
 
 class RetroICLPipeline:
     def __init__(self, name: str, resources: dict[str, CollectionResources], runtime: Any, k: int = 2,
-                 export_neighbours: int = 100, reranker: Any = None, rerank_candidates: int = 40):
+                 export_neighbours: int = 100, reranker: Any = None, rerank_candidates: int = 40,
+                 total: int | None = None, log_every: int = 10):
         if k <= 0:
             raise ValueError("k must be positive")
         self.name = name
@@ -37,6 +41,17 @@ class RetroICLPipeline:
         self.export_neighbours = int(export_neighbours)
         self.reranker = reranker
         self.rerank_candidates = int(rerank_candidates)
+        self.total = total
+        self.log_every = max(1, int(log_every))
+        self.answered = 0
+        self.started = time.perf_counter()
+
+    def _progress(self, latency_ms: float) -> None:
+        self.answered += 1
+        if self.answered == 1 or self.answered % self.log_every == 0 or self.answered == self.total:
+            elapsed = time.perf_counter() - self.started
+            LOGGER.info("%s %d/%s answered (%.1fs elapsed, last %.0f ms)", self.name, self.answered,
+                        self.total if self.total is not None else "?", elapsed, latency_ms)
 
     def _context_tokens(self, prompt: str) -> int | None:
         tokenizer = getattr(self.runtime, "tokenizer", None)
@@ -89,6 +104,7 @@ class RetroICLPipeline:
             "context_source": res.packer.source,
             "reranked": self.reranker is not None,
         })
+        self._progress(timed_latency(diagnostics))
         return TechniqueResult(prediction=prediction, context=packed.text, evidence=evidence, diagnostics=diagnostics)
 
 

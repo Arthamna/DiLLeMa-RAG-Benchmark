@@ -130,7 +130,14 @@ def compare_runs(baseline: Path, candidate: Path, samples: int = 1000, seed: int
                  min_ratio: float = 0.9) -> dict[str, Any]:
     def load(path: Path) -> list[dict]:
         path = Path(path)
-        return read_predictions(path / "predictions.jsonl" if path.is_dir() else path)
+        file = path / "predictions.jsonl" if path.is_dir() else path
+        if not file.is_file():
+            parent = path if path.is_dir() else path.parent
+            found = sorted(str(p.parent) for p in parent.glob("*/predictions.jsonl")) if parent.is_dir() else []
+            hint = (f"; technique folders in {parent}: {found}" if found
+                    else f"; {parent} has no technique folders (was this run executed and did it finish?)")
+            raise FileNotFoundError(f"no predictions.jsonl at {file}{hint}")
+        return read_predictions(file)
 
     base_all, cand_all = load(baseline), load(candidate)
     base_groups, cand_groups = _groups(base_all), _groups(cand_all)

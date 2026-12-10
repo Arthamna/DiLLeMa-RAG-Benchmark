@@ -439,11 +439,15 @@ def run_evaluate_icl(
                 resources[collection] = CollectionResources(retriever, packer, evidence)
             for k in ks:
                 technique = icl_technique_name(k, variant.name, icl.suffix(), spec.profile, default_profile)
+                available = [q for q in questions if q.available]
                 pipeline = RetroICLPipeline(technique, resources, runtime, k=k,
                                             export_neighbours=cfg.export_neighbours, reranker=reranker,
                                             rerank_candidates=icl.rerank_candidates)
-                for item in [q for q in questions if q.available][:icl.warmup]:
+                for item in available[:icl.warmup]:
                     pipeline.answer(collection_name(cfg.dataset, item.language), item.question)
+                pipeline.answered, pipeline.total, pipeline.started = 0, len(available), time.perf_counter()
+                LOGGER.info("%s: answering %d questions (k=%d, profile=%s)", technique, len(available), k,
+                            spec.profile)
                 records = evaluate_questions(questions, pipeline, cfg.dataset, technique, spec.fingerprint(),
                                              manifest.get("corpus_fingerprint", ""), decoding)
                 for record in records:
