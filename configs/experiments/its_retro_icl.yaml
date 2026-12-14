@@ -53,5 +53,8 @@ experiment:
   variants:
     # RETRO's own retrieval: decoded 64-token chunk embedded with all-MiniLM-L6-v2 (M1, A1-A4).
     - {name: naive_minilm, encoder: minilm, chunking: naive}
-    # A5 (optional): late chunking with Jina. Select with --variants late_jina.
+    # A5a: late chunking, same encoder (MiniLM, 512 positions -> long late chunking with overlap).
+    # Differs from naive_minilm only in how the chunk embeddings are computed: isolates the chunking effect.
+    - {name: late_minilm, encoder: minilm, chunking: late, macro_size: 512, overlap: 128}
+    # A5b: late chunking, paper setup (jina-embeddings-v2-small-en, 8192-token windows, overlap 256).
     - {name: late_jina, encoder: jina-v2-small, chunking: late, macro_size: 8192, overlap: 256}
